@@ -11,8 +11,8 @@ const GRANT_INSTRUCTIONS =
 
 const SIGNING_MIGRATION_WARNING =
 	"If these permissions were enabled before this install/update, macOS invalidated the old grants because " +
-	"pi-computer-use.app was re-signed. Re-enable both toggles for the newly signed helper. " +
-	"If a toggle is already on, switch it off and on again.";
+	"pi-computer-use.app was re-signed. Remove its entry from both panes with the − button, then add it again " +
+	"with + (switching an existing toggle off and on keeps the old grant).";
 
 const macosPermissionKinds = [
 	{ kind: "accessibility" as const, openOption: "Open Accessibility Settings (missing)" },
@@ -43,7 +43,7 @@ function permissionPrompt(status: PermissionStatus, helperPath: string, hint?: s
 		"",
 		`Important: ${SIGNING_MIGRATION_WARNING}`,
 		"",
-		"pi-computer-use.app is already listed in the pane(s) — enable its toggle, then choose Recheck.",
+		`If pi-computer-use.app is not listed in the pane(s), add it with + (${helperPath}). Enable its toggle, then choose Recheck.`,
 	].filter(Boolean).join("\n");
 }
 
