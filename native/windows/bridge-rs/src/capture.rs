@@ -96,6 +96,20 @@ use windows::Win32::Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS};
 #[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, IsIconic};
 
+/// `PW_RENDERFULLCONTENT` (Windows 8.1+). The `windows` crate only exposes
+/// `PW_CLIENTONLY`, so the documented value is spelled out here.
+///
+/// Without it, `PrintWindow` asks the window to repaint itself through GDI.
+/// Windows that present through DirectX (Unreal Engine, games, most
+/// GPU-composited apps) have nothing to paint there, so the bitmap comes back
+/// as the window's background brush (plain white for Unreal). The title bar
+/// can keep that image below the uniform threshold, so the screen fallback
+/// below does not always run, and when it does it copies whatever is on screen
+/// at the window's position. With the flag, the window's DWM-composited
+/// content is copied instead, which also works while the window is covered.
+#[cfg(windows)]
+const PW_RENDERFULLCONTENT: PRINT_WINDOW_FLAGS = PRINT_WINDOW_FLAGS(2);
+
 #[cfg(any(windows, test))]
 fn is_effectively_blank_bgra(bits: &[u8]) -> bool {
     let mut sampled = 0usize;
@@ -253,8 +267,8 @@ unsafe fn gdi_capture_to_base64(
     // Select bitmap into memory DC (save old to restore later).
     let old_bitmap = SelectObject(hdc_mem, hbitmap);
 
-    // Render the window content using PrintWindow (client area).
-    let pw_ok = PrintWindow(hwnd, hdc_mem, PRINT_WINDOW_FLAGS(0));
+    // Copy the window's composited content, including DirectX surfaces.
+    let pw_ok = PrintWindow(hwnd, hdc_mem, PW_RENDERFULLCONTENT);
     if !pw_ok.as_bool() {
         // PrintWindow can fail for various reasons.  We note it but
         // continue — the DC might still have partial content.
