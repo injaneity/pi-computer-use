@@ -78,7 +78,13 @@ export class AndroidHelperClient {
 			options.signal?.addEventListener("abort", abort, { once: true });
 			if (options.signal?.aborted) { abort(); return; }
 			socket.on("connect", () => socket.write(`${JSON.stringify({ protocolVersion: 1, nonce })}\n`));
-			socket.on("error", (error) => finish(error));
+			socket.on("error", (error: NodeJS.ErrnoException) => {
+				if (error?.code === "ECONNREFUSED") {
+					finish(new Error(`未检测到 Pi Computer Use Android 伴侣 App（127.0.0.1:${config.port} 拒绝连接）。请打开手机上的 Pi Computer Use App，确认无障碍服务已开启且 App 保持运行，然后重试。如果不使用 Android 自动化，可以忽略此提示。`));
+					return;
+				}
+				finish(error);
+			});
 			socket.on("close", () => finish(new Error("Android connection closed. Any dispatched input has an unknown outcome; observe again.")));
 			socket.on("data", (chunk: string) => {
 				if (finished) return;
