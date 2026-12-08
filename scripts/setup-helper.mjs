@@ -481,7 +481,7 @@ async function setupWindowsHelper() {
 
 	if (allowBuildFallback) {
 		console.log("[pi-computer-use] Windows prebuilt helper missing; attempting source build with cargo...");
-		await run("cargo", ["build", "--release", "--manifest-path", path.join(windowsCrateDir, "Cargo.toml")]);
+		await run("cargo", ["build", "--release", "--manifest-path", path.join(windowsCrateDir, "Cargo.toml"), "--target-dir", path.join(windowsCrateDir, "target")]);
 		const { exePath, binPath } = windowsBinaryPath();
 		const cargoOutput = (await exists(exePath)) ? exePath : (await exists(binPath)) ? binPath : exePath;
 		const { changed } = await copyIfChanged(cargoOutput, windowsHelperDestPath);
@@ -508,7 +508,9 @@ async function setupLinuxHelper() {
 	if (allowLinuxBuildFallback) {
 		if (process.platform !== "linux") throw new Error("The Linux helper source fallback must be built on Linux.");
 		console.log("[pi-computer-use] Linux prebuilt helper missing; attempting source build with cargo...");
-		await run("cargo", ["build", "--release", "--manifest-path", path.join(linuxCrateDir, "Cargo.toml")]);
+		// --target-dir: read the output from the crate's target dir even when CARGO_TARGET_DIR or a cargo
+		// config `build.target-dir` points elsewhere (the build succeeded, then the copy failed with ENOENT).
+		await run("cargo", ["build", "--release", "--manifest-path", path.join(linuxCrateDir, "Cargo.toml"), "--target-dir", path.join(linuxCrateDir, "target")]);
 		const cargoOutput = path.join(linuxCrateDir, "target", "release", "linux-bridge");
 		const { changed } = await copyIfChanged(cargoOutput, linuxHelperDestPath);
 		console.log(changed ? `[pi-computer-use] built and installed Linux helper at ${linuxHelperDestPath}` : `[pi-computer-use] Linux helper already up to date at ${linuxHelperDestPath}`);
