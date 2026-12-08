@@ -187,7 +187,8 @@ interface BrowserObservationDetails {
 	view: "full" | "diff";
 	changes?: OutlineChange[];
 	root: { ref: string; kind: "browser_page"; title: string; url: string };
-	outline: SerializedOutline;
+	// No serialized outline: a browser state lives in savedStates and is never rebuilt from a
+	// transcript, while the outline of a large page costs megabytes of session file per call (#125).
 	renderedOutline: string;
 	detail?: ObserveDetail;
 }
@@ -198,7 +199,6 @@ interface EvaluateBrowserDetails {
 	stateId: string;
 	view: "full" | "diff";
 	changes?: OutlineChange[];
-	outline: SerializedOutline;
 	renderedOutline: string;
 }
 
@@ -229,7 +229,8 @@ interface WaitForDetails {
 	role?: string;
 	value?: string;
 	scopeRef?: string;
-	outline: SerializedOutline;
+	/** Desktop states only; a browser page's outline is not stored (#125). */
+	outline?: SerializedOutline;
 	renderedOutline: string;
 }
 
@@ -1403,7 +1404,7 @@ function browserObservationResult(browser: CdpPageSnapshot, resourceKey: string,
 	const folded = foldToBudget(currentOutline);
 	const view = useDiff ? undefined : detail === "outline" ? { detail, text: folded.text } : renderStateView(currentOutline, browser.snapshotId, detail);
 	const root = { ref: storeBrowserRootRef(browser.contextId), kind: "browser_page" as const, title: browser.title, url: browser.url };
-	const details: BrowserObservationDetails = { tool, kind: "browser_page", stateId: browser.snapshotId, baseStateId: base?.stateId, view: useDiff ? "diff" : "full", changes: useDiff ? transition?.changes : undefined, root, outline: browser.outline, renderedOutline: folded.text, detail: view?.detail };
+	const details: BrowserObservationDetails = { tool, kind: "browser_page", stateId: browser.snapshotId, baseStateId: base?.stateId, view: useDiff ? "diff" : "full", changes: useDiff ? transition?.changes : undefined, root, renderedOutline: folded.text, detail: view?.detail };
 	const viewText = view
 		? view.text
 		: `Changes (${transition!.changedNodeCount}, ${base!.stateId} → ${browser.snapshotId}):\n${renderChanges(transition!.changes) || "(no element changes)"}\nUse stateId ${browser.snapshotId} for subsequent actions and queries.`;
@@ -1560,7 +1561,7 @@ async function performWaitFor(params: WaitForParams, signal?: AbortSignal): Prom
 			const transition = changesBetween(restoreOutline(baseSnapshot.outline), successorOutline);
 			const useDiff = !transition.useFullView;
 			const renderedOutline = foldToBudget(successorOutline).text;
-			const details: WaitForDetails = { tool: "wait_for", stateId: lastSnapshot.snapshotId, baseStateId: baseSnapshot.snapshotId, view: useDiff ? "diff" : "full", changes: useDiff ? transition.changes : undefined, found, gone: found && gone || undefined, timedOut, nodeCount: lastSnapshot.targets.length, text, role, value, scopeRef, outline: lastSnapshot.outline, renderedOutline };
+			const details: WaitForDetails = { tool: "wait_for", stateId: lastSnapshot.snapshotId, baseStateId: baseSnapshot.snapshotId, view: useDiff ? "diff" : "full", changes: useDiff ? transition.changes : undefined, found, gone: found && gone || undefined, timedOut, nodeCount: lastSnapshot.targets.length, text, role, value, scopeRef, renderedOutline };
 			const message = found ? (gone ? "Condition disappeared." : "Condition appeared.") : `Timed out after ${timeoutMs}ms waiting for condition.`;
 			return { content: [{ type: "text", text: `${message}\n${waitForViewText(successorOutline, lastSnapshot.snapshotId, transition)}` }], details };
 		};
@@ -2277,7 +2278,6 @@ async function performEvaluateBrowser(params: EvaluateBrowserParams): Promise<Ag
 			stateId: successor.details.stateId,
 			view: successor.details.view,
 			changes: successor.details.changes,
-			outline: successor.details.outline,
 			renderedOutline: successor.details.renderedOutline,
 		};
 		return { content: [...successor.content, { type: "text", text: `Evaluation value: ${JSON.stringify(result.value)}` }], details };

@@ -69,6 +69,15 @@ assert.equal(text(result), 'Observed.\n\nControls (1 of 3 nodes, stateId S1, roo
 assert.equal(result.details.detail, "compact");
 assert.equal(result.details.renderedOutline, foldToBudget(buttons).text, "details.renderedOutline keeps the folded text");
 
+// #125: a browser page's details keep the folded text but not the serialized outline, which is never
+// read back from a transcript and costs megabytes of session file per call on a large page.
+const browserDetailsResult = testing.runInOperation(() => testing.browserObservationResult(
+	{ snapshotId: "B1", contextId: "ctx-1", title: "Page", url: "https://example.test/", outline: serializeOutline(buttons), targets: [] },
+	"browser:ctx-1", 0, "observe_ui"));
+assert.equal(browserDetailsResult.details.kind, "browser_page");
+assert.equal("outline" in browserDetailsResult.details, false, "browser details must not store the serialized outline");
+assert.equal(browserDetailsResult.details.renderedOutline, foldToBudget(buttons).text);
+
 result = await buildToolResult("observe_ui", "Observed.", capture(buttons, "S1"), {}, undefined, "never", undefined, "outline");
 assert.equal(text(result), `Observed.\n\nOutline (3 nodes, stateId S1):\n${foldToBudget(buttons).text}`, "detail outline must reproduce the previous observe_ui text");
 assert.equal(result.details.detail, "outline");
