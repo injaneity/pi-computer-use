@@ -55,15 +55,24 @@ try {
 		await fs.symlink(tempDir, linkedTempDir);
 		fixtureEntry = path.join(linkedTempDir, "scripts", "setup-helper.mjs");
 	}
-	const result = await new Promise((resolve) => {
-		const child = spawn(process.execPath, [fixtureEntry, "--platform", "linux"], { env: { ...process.env, PI_COMPUTER_USE_LINUX_HELPER_PATH: helperDest }, stdio: ["ignore", "pipe", "pipe"] });
+	const runSetup = (extraArgs = []) => new Promise((resolve) => {
+		const env = { ...process.env, PI_COMPUTER_USE_LINUX_HELPER_PATH: helperDest };
+		delete env.PI_COMPUTER_USE_ALLOW_BUILD;
+		const child = spawn(process.execPath, [fixtureEntry, "--platform", "linux", ...extraArgs], { env, stdio: ["ignore", "pipe", "pipe"] });
 		let output = "";
 		child.stdout.on("data", (chunk) => { output += chunk; }); child.stderr.on("data", (chunk) => { output += chunk; });
 		child.on("close", (code) => resolve({ code, output }));
 	});
+	const result = await runSetup();
 	assert.equal(result.code, 1);
 	assert.match(result.output, /No Linux prebuilt helper found for (x64|arm64)/);
 	assert.equal(await fs.stat(helperDest).then(() => true, () => false), false);
+	// A helper installed earlier (source build at install time) is kept by the extension's runtime setup.
+	await fs.writeFile(helperDest, "#!/bin/sh\n", { mode: 0o755 });
+	const kept = await runSetup(["--runtime"]);
+	assert.equal(kept.code, 0, kept.output);
+	assert.match(kept.output, /keeping the installed helper/);
+	assert.equal(await fs.readFile(helperDest, "utf8"), "#!/bin/sh\n");
 } finally {
 	await fs.rm(`${tempDir}-link`, { force: true });
 	await fs.rm(tempDir, { recursive: true, force: true });

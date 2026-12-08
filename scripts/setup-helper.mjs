@@ -514,6 +514,13 @@ async function setupLinuxHelper() {
 		console.log(changed ? `[pi-computer-use] built and installed Linux helper at ${linuxHelperDestPath}` : `[pi-computer-use] Linux helper already up to date at ${linuxHelperDestPath}`);
 		return;
 	}
+	// A git checkout has no prebuilt; the helper was built at install time (PI_COMPUTER_USE_ALLOW_BUILD=1) or
+	// by build:linux. The extension runs this script once per process, so keep that helper instead of failing;
+	// the protocol handshake still rejects a stale one.
+	if (await exists(linuxHelperDestPath)) {
+		console.log(`[pi-computer-use] no Linux prebuilt for ${arch}; keeping the installed helper at ${linuxHelperDestPath}`);
+		return;
+	}
 	throw new Error(`No Linux prebuilt helper found for ${arch} at ${prebuiltPath}. Run node scripts/build-native.mjs --platform linux to build, or set PI_COMPUTER_USE_ALLOW_BUILD=1 to build at install time.`);
 }
 
