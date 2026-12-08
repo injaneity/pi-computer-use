@@ -22,6 +22,9 @@ assert.match(buildSource, /prebuilt", "linux", arch, "linux-bridge"/);
 assert.match(buildSource, /x86_64-unknown-linux-gnu/);
 assert.match(buildSource, /aarch64-unknown-linux-gnu/);
 assert.match(setupSource, /PI_COMPUTER_USE_LINUX_HELPER_PATH/);
+// Cargo output is read from the crate's target dir, so builds must not follow CARGO_TARGET_DIR elsewhere.
+assert.match(setupSource, /"--target-dir", path\.join\(linuxCrateDir, "target"\)/);
+assert.match(buildSource, /"--target-dir", path\.join\(linuxCrateDir, "target"\)/);
 assert.match(setupSource, /prebuilt", "linux", arch, "linux-bridge"/);
 assert.match(setupSource, /allowLinuxBuildFallback = args\.has\("--allow-build"\) \|\| process\.env\.PI_COMPUTER_USE_ALLOW_BUILD === "1"/);
 assert.match(helperSource, /\.pi", "agent", "helpers", "pi-computer-use", "linux-bridge"/);

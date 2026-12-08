@@ -157,6 +157,10 @@ async function buildWindowsHelper(prebuiltOutput) {
 		"--release",
 		"--manifest-path",
 		manifestPath,
+		// Build into the crate's own target dir, where the output is read below, even when
+		// CARGO_TARGET_DIR or a cargo config `build.target-dir` points elsewhere.
+		"--target-dir",
+		path.join(windowsCrateDir, "target"),
 	];
 	if (target) cargoArgs.push("--target", target);
 	await run("cargo", cargoArgs);
@@ -194,7 +198,7 @@ async function buildLinuxForArch(arch, outputPath) {
 	if (explicitTarget && !explicitTarget.includes("linux")) throw new Error(`Linux builds require a Linux --target triple, got ${explicitTarget}.`);
 	const target = explicitTarget ?? (process.platform === "linux" && process.arch === arch ? undefined : linuxTargets[arch]);
 	console.log(`Building Linux helper for ${arch} with cargo...`);
-	const cargoArgs = ["build", "--release", "--manifest-path", path.join(linuxCrateDir, "Cargo.toml")];
+	const cargoArgs = ["build", "--release", "--manifest-path", path.join(linuxCrateDir, "Cargo.toml"), "--target-dir", path.join(linuxCrateDir, "target")];
 	if (target) cargoArgs.push("--target", target);
 	await run("cargo", cargoArgs);
 	const cargoOutput = linuxBinaryPath(linuxCrateDir, target);
