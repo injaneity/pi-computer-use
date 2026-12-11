@@ -61,6 +61,10 @@ assert.equal(preparedClick.needsForeground, true, "text-input clicks should esta
 const pictureTarget = { ...editor, ref: "@e-picture", wireRef: undefined, isTextInput: false, pictureOnly: true };
 const pictureClick = prepareAction({ action: "click", ref: pictureTarget.ref }, { currentFocus: false }, { ...actionEnv, node: () => pictureTarget });
 assert.equal(pictureClick.needsForeground, true, "picture-only clicks should use foreground pointer delivery");
+for (const action of [{ action: "typeText", text: "hello" }, { action: "keypress", keys: ["ENTER"] }]) {
+	assert.throws(() => prepareAction(action, { currentFocus: false }, actionEnv), /No input sent for this .* action: no target\. Observe the intended window again/);
+	assert.deepEqual(prepareAction({ ...action, ref: editor.ref }, { currentFocus: false }, actionEnv).target, { ref: editor.wireRef });
+}
 const preparedType = prepareAction({ action: "typeText", text: "hello" }, { currentFocus: true }, actionEnv);
 assert.equal(preparedType.usesCurrentFocus, true, "focused typing did not preserve click-established focus");
 assert.equal(canRetryInForeground(preparedType, "didnt", false), true, "side-effect-free failed typing should retry in the foreground");

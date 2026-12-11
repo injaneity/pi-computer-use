@@ -77,6 +77,9 @@ function nativeTarget(action: UiAction, operation: PreparedAction["action"], env
 		return { x, y };
 	}
 	if (operation === "drag" && action.path?.length) return path(action.path, env)[0];
+	if (operation === "typeText" || operation === "keypress") {
+		throw new Error(`No input sent for this ${operation} action: no target. Observe the intended window again and use the control's new ref. Check earlier batch actions before retrying.`);
+	}
 	throw new Error(`${operation} requires either ref or both x and y.`);
 }
 

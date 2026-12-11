@@ -101,7 +101,7 @@ Perform one or more precisely targeted checked actions and return the successor 
 
 Pass dependent click/type steps together and use expect for observable completion.
 
-- After clicking an editable region, omit ref from typeText/keypress so input follows the established focus.
+- For native typeText/keypress after another tool or call, observe the intended window and use the target control’s ref. Only omit ref from typeText/keypress after establishing focus in the same act_ui call. After a rejected action, observe again and verify the outcome before retrying. If the person switched windows, stop.
 
 ### parameters
 
