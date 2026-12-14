@@ -100,10 +100,11 @@ final class AndroidActions {
             throw new IllegalArgumentException("invalid_request: typeText needs at most 8192 characters");
         if (name.equals("keypress")) {
             JSONArray keys = params.optJSONArray("keys");
-            if (keys == null || keys.length() != 1) throw new IllegalArgumentException("invalid_request: keypress needs exactly one key");
-            String key = Keys.normalize(keys.optString(0));
+            if (keys == null || keys.length() < 1 || keys.length() > 2)
+                throw new IllegalArgumentException("invalid_request: keypress needs one key or a modifier pair");
+            String key = Keys.normalizeKeys(keyStrings(keys));
             if (key == null)
-                throw new IllegalArgumentException("unsupported_operation: key " + keys.optString(0) + " is not supported on Android");
+                throw new IllegalArgumentException("unsupported_operation: key " + keys + " is not supported on Android");
             if (Keys.isTextEdit(key) && target.has("ref")
                 && !observation.snapshot.nodes.get(target.getString("ref")).editable)
                 throw new IllegalArgumentException("unsupported_operation: " + key.toLowerCase(java.util.Locale.ROOT) + " target is not editable");
@@ -223,11 +224,17 @@ final class AndroidActions {
             matched ? "Compared the target's text after appending at the end." : "Inserted text could not be verified against the target.");
     }
 
+    private static String[] keyStrings(JSONArray keys) {
+        String[] values = new String[keys.length()];
+        for (int i = 0; i < values.length; i++) values[i] = keys.optString(i);
+        return values;
+    }
+
     private JSONObject keypress(JSONObject action, ComputerUseService.Observation observation, UiSnapshot before,
                                 AccessibilityWindowInfo window, BridgeServer.Guard guard) throws Exception {
         JSONObject target = action.getJSONObject("target");
         JSONArray keys = action.getJSONObject("params").getJSONArray("keys");
-        String key = Keys.normalize(keys.getString(0));
+        String key = Keys.normalizeKeys(keyStrings(keys));
         guard.check();
         if ("BACK".equals(key) || "HOME".equals(key) || "RECENTS".equals(key)) {
             int global = "BACK".equals(key) ? AccessibilityService.GLOBAL_ACTION_BACK
@@ -284,24 +291,12 @@ final class AndroidActions {
             start = existing.length(); end = existing.length();
         }
         if (end < start) { int swap = start; start = end; end = swap; }
-        if ("LEFT".equals(key) || "RIGHT".equals(key) || "SHIFT_LEFT".equals(key) || "SHIFT_RIGHT".equals(key)) {
+        if ("LEFT".equals(key) || "RIGHT".equals(key) || "SHIFT_LEFT".equals(key) || "SHIFT_RIGHT".equals(key)
+            || "UP".equals(key) || "DOWN".equals(key) || "SHIFT_UP".equals(key) || "SHIFT_DOWN".equals(key)) {
             if (!UiSnapshot.has(node, AccessibilityNodeInfo.ACTION_SET_SELECTION))
                 throw new IllegalArgumentException("unsupported_operation: target does not advertise selection");
-            boolean extend = key.startsWith("SHIFT_");
-            boolean right = key.endsWith("RIGHT");
-            int newStart, newEnd;
-            if (extend) {
-                newStart = start; newEnd = end;
-                if (right) newEnd = Math.min(existing.length(), end + 1);
-                else if (start != end) newEnd = Math.max(start, end - 1);
-                else { newStart = Math.max(0, start - 1); newEnd = end; }
-            } else if (start != end) {
-                int position = right ? end : start;
-                newStart = position; newEnd = position;
-            } else {
-                int position = right ? Math.min(existing.length(), start + 1) : Math.max(0, start - 1);
-                newStart = position; newEnd = position;
-            }
+            TextCursor.Selection wanted = TextCursor.move(existing, node.getTextSelectionStart(), node.getTextSelectionEnd(), key);
+            int newStart = wanted.start, newEnd = wanted.end;
             Bundle selection = new Bundle();
             selection.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, newStart);
             selection.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, newEnd);

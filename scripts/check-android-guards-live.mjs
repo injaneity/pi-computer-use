@@ -202,6 +202,21 @@ try {
     console.log('PASS Left/Right cursor movement and ShiftLeft selection editing');
 
     look = await fixture();
+    assert.equal((await client.command('act', action(look, 'fixture_input', 'setText', {text: 'abcde'}))).outcome, 'worked');
+    look = await fixture();
+    assert.equal((await client.command('act', action(look, 'fixture_input', 'keypress', {keys: ['Up']}))).outcome, 'worked');
+    look = await fixture();
+    assert.equal((await client.command('act', action(look, 'fixture_input', 'keypress', {keys: ['Down']}))).outcome, 'worked');
+    look = await fixture();
+    const shiftUp = await client.command('act', action(look, 'fixture_input', 'keypress', {keys: ['ShiftUp']}));
+    assert.equal(shiftUp.outcome, 'worked', JSON.stringify(shiftUp));
+    look = await fixture();
+    assert.equal((await client.command('act', action(look, 'fixture_input', 'keypress', {keys: ['Cut']}))).outcome, 'worked');
+    const afterShiftUp = await fixture();
+    assert.equal(afterShiftUp.parsedOutline.nodes.find(item => item.identifier === 'dev.picomputeruse:id/fixture_input').value, '');
+    console.log('PASS Up/Down cursor movement and ShiftUp selection');
+
+    look = await fixture();
     const clipValue = 'clip 123';
     const setClip = await client.command('act', action(look, 'fixture_input', 'setText', {text: clipValue}));
     assert.equal(setClip.outcome, 'worked', JSON.stringify(setClip));
@@ -219,6 +234,20 @@ try {
     const afterPaste = await fixture();
     assert.equal(afterPaste.parsedOutline.nodes.find(item => item.identifier === 'dev.picomputeruse:id/fixture_input').value, clipValue);
     console.log('PASS keypress SelectAll, Cut, and Paste round-trip text');
+
+    look = await fixture();
+    assert.equal((await client.command('act', action(look, 'fixture_input', 'setText', {text: 'chord 9'}))).outcome, 'worked');
+    look = await fixture();
+    assert.equal((await client.command('act', action(look, 'fixture_input', 'keypress', {keys: ['Ctrl', 'A']}))).outcome, 'worked');
+    look = await fixture();
+    assert.equal((await client.command('act', action(look, 'fixture_input', 'keypress', {keys: ['Ctrl', 'X']}))).outcome, 'worked');
+    const afterChordCut = await fixture();
+    assert.equal(afterChordCut.parsedOutline.nodes.find(item => item.identifier === 'dev.picomputeruse:id/fixture_input').value, '');
+    look = await fixture();
+    assert.equal((await client.command('act', action(look, 'fixture_input', 'keypress', {keys: ['Cmd', 'V']}))).outcome, 'worked');
+    const afterChordPaste = await fixture();
+    assert.equal(afterChordPaste.parsedOutline.nodes.find(item => item.identifier === 'dev.picomputeruse:id/fixture_input').value, 'chord 9');
+    console.log('PASS Ctrl/Cmd chord aliases map to text clipboard actions');
 
     look = await fixture();
     const horizontal = look.parsedOutline.nodes.find(item => item.identifier === 'dev.picomputeruse:id/fixture_horizontal');

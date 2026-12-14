@@ -42,6 +42,18 @@ public final class Keys {
             case "shiftright":
             case "shift+right":
                 return "SHIFT_RIGHT";
+            case "up":
+            case "arrowup":
+                return "UP";
+            case "down":
+            case "arrowdown":
+                return "DOWN";
+            case "shiftup":
+            case "shift+up":
+                return "SHIFT_UP";
+            case "shiftdown":
+            case "shift+down":
+                return "SHIFT_DOWN";
             case "home":
                 return "HOME";
             case "recents":
@@ -50,9 +62,25 @@ public final class Keys {
                 return null;
         }
     }
+    public static String normalizeKeys(String[] keys) {
+        if (keys == null || keys.length == 0) return null;
+        if (keys.length == 1) return normalize(keys[0]);
+        if (keys.length == 2) {
+            String modifier = keys[0] == null ? "" : keys[0].trim().toLowerCase(java.util.Locale.ROOT);
+            if (!modifier.equals("ctrl") && !modifier.equals("control") && !modifier.equals("cmd") && !modifier.equals("command"))
+                return null;
+            String key = keys[1] == null ? "" : keys[1].trim().toLowerCase(java.util.Locale.ROOT);
+            if (key.equals("a")) return "SELECT_ALL";
+            if (key.equals("c")) return "COPY";
+            if (key.equals("x")) return "CUT";
+            if (key.equals("v")) return "PASTE";
+        }
+        return null;
+    }
     public static boolean isTextEdit(String key) {
         return "BACKSPACE".equals(key) || "DELETE".equals(key) || "SELECT_ALL".equals(key)
             || "COPY".equals(key) || "CUT".equals(key) || "PASTE".equals(key)
-            || "LEFT".equals(key) || "RIGHT".equals(key) || "SHIFT_LEFT".equals(key) || "SHIFT_RIGHT".equals(key);
+            || "LEFT".equals(key) || "RIGHT".equals(key) || "SHIFT_LEFT".equals(key) || "SHIFT_RIGHT".equals(key)
+            || "UP".equals(key) || "DOWN".equals(key) || "SHIFT_UP".equals(key) || "SHIFT_DOWN".equals(key);
     }
 }

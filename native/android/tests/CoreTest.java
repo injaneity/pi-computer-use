@@ -55,10 +55,32 @@ public final class CoreTest {
         check(Keys.isTextEdit("CUT") && !Keys.isTextEdit("BACK"), "text edit classification");
         check("LEFT".equals(Keys.normalize("ArrowLeft")), "left key");
         check("SHIFT_RIGHT".equals(Keys.normalize("shift+right")), "shift right key");
+        check("UP".equals(Keys.normalize("ArrowUp")), "up key");
+        check("SHIFT_DOWN".equals(Keys.normalize("shift+down")), "shift down key");
+        check("SELECT_ALL".equals(Keys.normalizeKeys(new String[]{"Ctrl", "A"})), "ctrl+a chord");
+        check("PASTE".equals(Keys.normalizeKeys(new String[]{"Cmd", "v"})), "cmd+v chord");
+        check(Keys.normalizeKeys(new String[]{"Alt", "A"}) == null, "unsupported chord rejected");
         check(Keys.normalize("F12") == null, "unknown key rejected");
         check(Keys.normalize(null) == null, "null key rejected");
         SnapshotStore<String> other = new SnapshotStore<>(2, 1000, clock::get);
         check(!other.put("fresh").equals(d), "session generation prevents identity reuse");
+        String lines = "one\ntwo\nthree";
+        TextCursor.Selection up = TextCursor.move(lines, 7, 7, "UP");
+        check(up.start == 3 && up.end == 3, "up preserves column");
+        TextCursor.Selection down = TextCursor.move(lines, 7, 7, "DOWN");
+        check(down.start == 11 && down.end == 11, "down preserves column");
+        TextCursor.Selection shorter = TextCursor.move(lines, 2, 2, "DOWN");
+        check(shorter.start == 6 && shorter.end == 6, "down clamps short line");
+        TextCursor.Selection first = TextCursor.move(lines, 1, 1, "UP");
+        check(first.start == 0 && first.end == 0, "up clamps first line");
+        TextCursor.Selection last = TextCursor.move(lines, 10, 10, "DOWN");
+        check(last.start == lines.length() && last.end == lines.length(), "down clamps last line");
+        TextCursor.Selection shiftLeft = TextCursor.move("abcde", 3, 3, "SHIFT_LEFT");
+        check(shiftLeft.start == 2 && shiftLeft.end == 3, "shift left selects one char");
+        TextCursor.Selection shiftRight = TextCursor.move("abcde", 3, 3, "SHIFT_RIGHT");
+        check(shiftRight.start == 3 && shiftRight.end == 4, "shift right selects one char");
+        TextCursor.Selection shiftUp = TextCursor.move(lines, 7, 7, "SHIFT_UP");
+        check(shiftUp.start == 3 && shiftUp.end == 7, "shift up extends selection");
         System.out.println("Android core checks passed (auth, expiry, eviction, stale writes, generations).");
     }
 }
