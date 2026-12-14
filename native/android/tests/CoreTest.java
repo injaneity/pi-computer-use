@@ -61,6 +61,8 @@ public final class CoreTest {
         check("SHIFT_LINE_END".equals(Keys.normalize("shift+line_end")), "shift line end key");
         check("SELECT_ALL".equals(Keys.normalizeKeys(new String[]{"Ctrl", "A"})), "ctrl+a chord");
         check("PASTE".equals(Keys.normalizeKeys(new String[]{"Cmd", "v"})), "cmd+v chord");
+        check("WORD_LEFT".equals(Keys.normalizeKeys(new String[]{"Ctrl", "Left"})), "ctrl+left chord");
+        check("WORD_BACKSPACE".equals(Keys.normalizeKeys(new String[]{"Ctrl", "Backspace"})), "ctrl+backspace chord");
         check(Keys.normalizeKeys(new String[]{"Alt", "A"}) == null, "unsupported chord rejected");
         check(Keys.normalize("F12") == null, "unknown key rejected");
         check(Keys.normalize(null) == null, "null key rejected");
@@ -89,6 +91,13 @@ public final class CoreTest {
         check(lineEnd.start == 7 && lineEnd.end == 7, "line end");
         TextCursor.Selection shiftLine = TextCursor.move(lines, 5, 5, "SHIFT_LINE_END");
         check(shiftLine.start == 5 && shiftLine.end == 7, "shift line end selects to line end");
+        String words = "hello brave world";
+        TextCursor.Selection wordLeft = TextCursor.move(words, words.length(), words.length(), "WORD_LEFT");
+        check(wordLeft.start == 12 && wordLeft.end == 12, "word left");
+        TextCursor.Selection wordRight = TextCursor.move(words, 0, 0, "WORD_RIGHT");
+        check(wordRight.start == 6 && wordRight.end == 6, "word right");
+        TextCursor.Selection wordStart = TextCursor.move(words, 0, 0, "WORD_LEFT");
+        check(wordStart.start == 0 && wordStart.end == 0, "word left clamps start");
         System.out.println("Android core checks passed (auth, expiry, eviction, stale writes, generations).");
     }
 }

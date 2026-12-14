@@ -253,6 +253,26 @@ try {
     console.log('PASS LineStart/LineEnd and ShiftLineStart selection');
 
     look = await fixture();
+    assert.equal((await client.command('act', action(look, 'fixture_input', 'setText', {text: 'hello brave world'}))).outcome, 'worked');
+    look = await fixture();
+    assert.equal((await client.command('act', action(look, 'fixture_input', 'keypress', {keys: ['Ctrl', 'Left']}))).outcome, 'worked');
+    look = await fixture();
+    assert.equal((await client.command('act', action(look, 'fixture_input', 'keypress', {keys: ['Ctrl', 'Backspace']}))).outcome, 'worked');
+    const afterWordBackspace = await fixture();
+    assert.equal(afterWordBackspace.parsedOutline.nodes.find(item => item.identifier === 'dev.picomputeruse:id/fixture_input').value, 'hello world');
+    look = await fixture();
+    assert.equal((await client.command('act', action(look, 'fixture_input', 'setText', {text: 'hello brave'}))).outcome, 'worked');
+    look = await fixture();
+    assert.equal((await client.command('act', action(look, 'fixture_input', 'keypress', {keys: ['LineStart']}))).outcome, 'worked');
+    look = await fixture();
+    assert.equal((await client.command('act', action(look, 'fixture_input', 'keypress', {keys: ['Ctrl', 'Right']}))).outcome, 'worked');
+    look = await fixture();
+    assert.equal((await client.command('act', action(look, 'fixture_input', 'keypress', {keys: ['Ctrl', 'Delete']}))).outcome, 'worked');
+    const afterWordDelete = await fixture();
+    assert.equal(afterWordDelete.parsedOutline.nodes.find(item => item.identifier === 'dev.picomputeruse:id/fixture_input').value, 'hello ');
+    console.log('PASS Ctrl+Left/Right and Ctrl+Backspace/Delete word editing');
+
+    look = await fixture();
     const clipValue = 'clip 123';
     const setClip = await client.command('act', action(look, 'fixture_input', 'setText', {text: clipValue}));
     assert.equal(setClip.outcome, 'worked', JSON.stringify(setClip));

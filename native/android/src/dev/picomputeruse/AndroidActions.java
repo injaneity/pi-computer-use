@@ -299,7 +299,8 @@ final class AndroidActions {
         if (end < start) { int swap = start; start = end; end = swap; }
         if ("LEFT".equals(key) || "RIGHT".equals(key) || "SHIFT_LEFT".equals(key) || "SHIFT_RIGHT".equals(key)
             || "UP".equals(key) || "DOWN".equals(key) || "SHIFT_UP".equals(key) || "SHIFT_DOWN".equals(key)
-            || "LINE_START".equals(key) || "LINE_END".equals(key) || "SHIFT_LINE_START".equals(key) || "SHIFT_LINE_END".equals(key)) {
+            || "LINE_START".equals(key) || "LINE_END".equals(key) || "SHIFT_LINE_START".equals(key) || "SHIFT_LINE_END".equals(key)
+            || "WORD_LEFT".equals(key) || "WORD_RIGHT".equals(key)) {
             if (!UiSnapshot.has(node, AccessibilityNodeInfo.ACTION_SET_SELECTION))
                 throw new IllegalArgumentException("unsupported_operation: target does not advertise selection");
             TextCursor.Selection wanted = TextCursor.move(existing, node.getTextSelectionStart(), node.getTextSelectionEnd(), key);
@@ -362,6 +363,15 @@ final class AndroidActions {
         }
         if (!UiSnapshot.has(node, AccessibilityNodeInfo.ACTION_SET_TEXT))
             throw new IllegalArgumentException("unsupported_operation: target does not advertise set text");
+        if (start == end && "WORD_BACKSPACE".equals(key)) {
+            int boundary = TextCursor.move(existing, start, start, "WORD_LEFT").start;
+            if (boundary == start) return result("didnt", false, "No word before the cursor.");
+            start = boundary;
+        } else if (start == end && "WORD_DELETE".equals(key)) {
+            int boundary = TextCursor.move(existing, end, end, "WORD_RIGHT").start;
+            if (boundary == end) return result("didnt", false, "No word after the cursor.");
+            end = boundary;
+        }
         String next; int cursor;
         if (start != end) {
             next = existing.substring(0, start) + existing.substring(end);
@@ -370,10 +380,12 @@ final class AndroidActions {
             if (start == 0) return result("didnt", false, "No character before the cursor.");
             next = existing.substring(0, start - 1) + existing.substring(start);
             cursor = start - 1;
-        } else {
+        } else if ("DELETE".equals(key)) {
             if (start >= existing.length()) return result("didnt", false, "No character after the cursor.");
             next = existing.substring(0, start) + existing.substring(start + 1);
             cursor = start;
+        } else {
+            throw new IllegalArgumentException("unsupported_operation: " + key.toLowerCase(java.util.Locale.ROOT));
         }
         Bundle arguments = new Bundle();
         arguments.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, next);

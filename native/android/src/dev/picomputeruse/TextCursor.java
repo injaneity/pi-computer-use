@@ -34,7 +34,23 @@ public final class TextCursor {
         if ("DOWN".equals(operation)) return moveLine(text, position, 1);
         if ("LINE_START".equals(operation)) return moveLineBoundary(text, position, false);
         if ("LINE_END".equals(operation)) return moveLineBoundary(text, position, true);
+        if ("WORD_LEFT".equals(operation)) return wordLeft(text, position);
+        if ("WORD_RIGHT".equals(operation)) return wordRight(text, position);
         throw new IllegalArgumentException("Unsupported cursor key: " + operation);
+    }
+
+    private static int wordLeft(String text, int position) {
+        int index = position;
+        while (index > 0 && Character.isWhitespace(text.charAt(index - 1))) index--;
+        while (index > 0 && !Character.isWhitespace(text.charAt(index - 1))) index--;
+        return index;
+    }
+
+    private static int wordRight(String text, int position) {
+        int index = position;
+        while (index < text.length() && !Character.isWhitespace(text.charAt(index))) index++;
+        while (index < text.length() && Character.isWhitespace(text.charAt(index))) index++;
+        return index;
     }
 
     private static int moveLineBoundary(String text, int position, boolean end) {

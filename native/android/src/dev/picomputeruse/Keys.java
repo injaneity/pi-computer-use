@@ -86,6 +86,10 @@ public final class Keys {
             if (key.equals("c")) return "COPY";
             if (key.equals("x")) return "CUT";
             if (key.equals("v")) return "PASTE";
+            if (key.equals("left") || key.equals("arrowleft")) return "WORD_LEFT";
+            if (key.equals("right") || key.equals("arrowright")) return "WORD_RIGHT";
+            if (key.equals("backspace") || key.equals("bksp")) return "WORD_BACKSPACE";
+            if (key.equals("delete") || key.equals("del")) return "WORD_DELETE";
         }
         return null;
     }
@@ -94,6 +98,8 @@ public final class Keys {
             || "COPY".equals(key) || "CUT".equals(key) || "PASTE".equals(key)
             || "LEFT".equals(key) || "RIGHT".equals(key) || "SHIFT_LEFT".equals(key) || "SHIFT_RIGHT".equals(key)
             || "UP".equals(key) || "DOWN".equals(key) || "SHIFT_UP".equals(key) || "SHIFT_DOWN".equals(key)
-            || "LINE_START".equals(key) || "LINE_END".equals(key) || "SHIFT_LINE_START".equals(key) || "SHIFT_LINE_END".equals(key);
+            || "LINE_START".equals(key) || "LINE_END".equals(key) || "SHIFT_LINE_START".equals(key) || "SHIFT_LINE_END".equals(key)
+            || "WORD_LEFT".equals(key) || "WORD_RIGHT".equals(key)
+            || "WORD_BACKSPACE".equals(key) || "WORD_DELETE".equals(key);
     }
 }
