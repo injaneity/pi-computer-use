@@ -443,18 +443,30 @@ export async function cdpSnapshotForContext(contextId: string): Promise<CdpPageS
 
 	const tab = await CdpTab.connect(page.webSocketDebuggerUrl, page.id, page.title);
 	try {
-		const [textValue, nodes] = await Promise.all([
+		const [textValue, nodes, pageInfoValue] = await Promise.all([
 			tab.evaluate("document.body ? document.body.innerText : ''").catch(() => ""),
 			tab.accessibilityTree().catch(() => []),
+			tab.evaluate("JSON.stringify({ title: document.title, url: location.href })").catch(() => ""),
 		]);
+		let title = page.title;
+		let url = page.url ?? "";
+		if (typeof pageInfoValue === "string" && pageInfoValue) {
+			try {
+				const info = JSON.parse(pageInfoValue) as { title?: unknown; url?: unknown };
+				if (typeof info.title === "string" && info.title) title = info.title;
+				if (typeof info.url === "string" && info.url) url = info.url;
+			} catch {
+				// Keep the target metadata if page evaluation did not return JSON.
+			}
+		}
 		const snapshotId = randomUUID();
 		const { targets, outline } = cdpSnapshotOutline(snapshotId, nodes);
 		return {
 			contextId,
 			snapshotId,
 			targetId: page.id,
-			title: page.title,
-			url: page.url ?? "",
+			title,
+			url,
 			capturedAt: Date.now(),
 			text: typeof textValue === "string" ? textValue : String(textValue ?? ""),
 			targets,
