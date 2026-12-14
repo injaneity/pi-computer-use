@@ -374,7 +374,10 @@ function currentRuntimeMode(): ExecutionVariant {
 function currentDeliveryPolicy(): DeliveryPolicy {
 	if (isHeadlessMode()) return "background";
 	const value = (process.env.PI_COMPUTER_USE_DELIVERY_POLICY ?? process.env.PI_COMPUTER_USE_EVENT_DELIVERY ?? "default").toLowerCase();
-	return value === "background" || value === "pid" ? "background" : value === "foreground" || value === "hid" ? "foreground" : value === "ax_only" || value === "ax-only" ? "ax_only" : "default";
+	if (value === "background" || value === "pid") return "background";
+	if (value === "foreground" || value === "hid") return "foreground";
+	if (value === "ax_only" || value === "ax-only") return "ax_only";
+	return "default";
 }
 
 function nativeInputDelivery(policy = currentDeliveryPolicy()): NativeInputDelivery {
@@ -625,7 +628,9 @@ function formatWindowLine(window: ListWindowsDetails["windows"][number]): string
 		.filter(Boolean)
 		.join(", ");
 	const frame = `${Math.round(window.framePoints.x)},${Math.round(window.framePoints.y)} ${Math.round(window.framePoints.w)}x${Math.round(window.framePoints.h)}`;
-	const id = window.windowId ? `windowId ${window.windowId}` : window.nativeWindowRef ? `nativeRootRef ${window.nativeWindowRef}` : "unstable root id";
+	let id = "unstable root id";
+	if (window.windowId) id = `windowId ${window.windowId}`;
+	else if (window.nativeWindowRef) id = `nativeRootRef ${window.nativeWindowRef}`;
 	const pairing = window.pairing ? `, pairing ${window.pairing.confidence}/${Math.round(window.pairing.score)}` : "";
 	return `- ${window.windowRef} ${window.kind} ${window.app}${window.pid === undefined ? "" : ` pid ${window.pid}`} — ${window.windowTitle || "(untitled)"} (z ${window.zOrder}, ${id}, frame ${frame}${pairing}${flags ? `, ${flags}` : ""})`;
 }
@@ -1322,25 +1327,28 @@ async function performListWindows(params: FindParams, signal?: AbortSignal): Pro
 	const config = getComputerUseConfig();
 	const desktopForest = await windowDetailsForFind(query, config, signal);
 	const includeBrowserPages = !query.pid && !query.bundleId && (!query.app || normalizeText(query.app) === "browser") && config.browser_use;
-	const browserForest: ListWindowsDetails["windows"] = !includeBrowserPages ? [] : (await listCdpPageContexts().catch(() => []))
-		.map((page) => ({
-			app: "Browser",
-			pid: 0,
-			kind: "browser_page",
-			windowTitle: page.title || page.url,
-			windowRef: storeBrowserRootRef(page.contextId),
-			framePoints: { x: 0, y: 0, w: 1, h: 1 },
-			scaleFactor: 1,
-			isMinimized: false,
-			isOnscreen: true,
-			isMain: false,
-			isFocused: false,
-			isModal: false,
-			zOrder: Number.MAX_SAFE_INTEGER,
-			browserUseAllowed: true,
-			score: 0,
-			url: page.url,
-		}));
+	let browserForest: ListWindowsDetails["windows"] = [];
+	if (includeBrowserPages) {
+		browserForest = (await listCdpPageContexts().catch(() => []))
+			.map((page) => ({
+				app: "Browser",
+				pid: 0,
+				kind: "browser_page",
+				windowTitle: page.title || page.url,
+				windowRef: storeBrowserRootRef(page.contextId),
+				framePoints: { x: 0, y: 0, w: 1, h: 1 },
+				scaleFactor: 1,
+				isMinimized: false,
+				isOnscreen: true,
+				isMain: false,
+				isFocused: false,
+				isModal: false,
+				zOrder: Number.MAX_SAFE_INTEGER,
+				browserUseAllowed: true,
+				score: 0,
+				url: page.url,
+			}));
+	}
 	const allRoots = [...desktopForest, ...browserForest];
 	const forest = allRoots.filter((root) => !query.kind || root.kind === query.kind);
 	const ranked = forest.map((root, order) => ({ root, order, match: query.text ? rankedTextMatch([root.app, root.windowTitle], query.text) : { reason: "filter" as const, score: 1 } }))
@@ -1350,11 +1358,12 @@ async function performListWindows(params: FindParams, signal?: AbortSignal): Pro
 	const windows = ranked.slice(0, 12).map((entry) => entry.root);
 	const details: ListWindowsDetails = { tool: "find_roots", query, windows, totalMatches, returned: windows.length, hasMore: totalMatches > windows.length, config };
 	const lines = windows.map(formatWindowLine);
-	const text = lines.length
-		? `Found ${totalMatches} matching root${totalMatches === 1 ? "" : "s"}; returned ${windows.length}${totalMatches > windows.length ? ". Refine the filters for additional roots" : ""}. Use @r refs with observe_ui({ root: "@rN" }).\n${lines.join("\n")}`
-		: query.text || query.app || query.bundleId || query.pid || query.kind
-			? "No roots matched the supplied filters."
-			: "No roots are currently visible to pi-computer-use.";
+	let text = "No roots are currently visible to pi-computer-use.";
+	if (lines.length) {
+		text = `Found ${totalMatches} matching root${totalMatches === 1 ? "" : "s"}; returned ${windows.length}${totalMatches > windows.length ? ". Refine the filters for additional roots" : ""}. Use @r refs with observe_ui({ root: "@rN" }).\n${lines.join("\n")}`;
+	} else if (query.text || query.app || query.bundleId || query.pid || query.kind) {
+		text = "No roots matched the supplied filters.";
+	}
 	return { content: [{ type: "text", text }], details };
 }
 
@@ -1399,7 +1408,8 @@ function browserObservationResult(browser: CdpPageSnapshot, resourceKey: string,
 	const transition = base ? changesBetween(restoreOutline(base.outline), currentOutline) : undefined;
 	const useDiff = Boolean(transition && !transition.useFullView);
 	const folded = foldToBudget(currentOutline);
-	const view = useDiff ? undefined : detail === "outline" ? { detail, text: folded.text } : renderStateView(currentOutline, browser.snapshotId, detail);
+	let view: ReturnType<typeof renderStateView> | { detail: ObserveDetail; text: string } | undefined;
+	if (!useDiff) view = detail === "outline" ? { detail, text: folded.text } : renderStateView(currentOutline, browser.snapshotId, detail);
 	const root = { ref: storeBrowserRootRef(browser.contextId), kind: "browser_page" as const, title: browser.title, url: browser.url };
 	const details: BrowserObservationDetails = { tool, kind: "browser_page", stateId: browser.snapshotId, baseStateId: base?.stateId, view: useDiff ? "diff" : "full", changes: useDiff ? transition?.changes : undefined, root, outline: browser.outline, renderedOutline: folded.text, detail: view?.detail };
 	const viewText = view
@@ -1436,9 +1446,9 @@ async function performReadText(params: ReadTextParams, signal?: AbortSignal): Pr
 		const page = readStoredOutput(ref, params.offset);
 		if (!page) throw new Error(`Output ref '${ref}' is unavailable or was evicted. Rerun the focused query.`);
 		const details: ReadTextDetails = { tool: "read_text", ref, ...page };
-		const suffix = page.hasMore
-			? `\n\ncontinue: read_text({ ref: "${ref}", offset: ${page.offset + page.limit} })`
-			: page.complete ? "" : "\n\ncontinuation storage limit reached; rerun a more focused query for the remainder";
+		let suffix = "";
+		if (page.hasMore) suffix = `\n\ncontinue: read_text({ ref: "${ref}", offset: ${page.offset + page.limit} })`;
+		else if (!page.complete) suffix = "\n\ncontinuation storage limit reached; rerun a more focused query for the remainder";
 		return { content: [{ type: "text", text: `${page.text || "(empty output page)"}${suffix}` }], details };
 	}
 	const contextId = operationState().contextId;
@@ -1563,7 +1573,8 @@ async function performWaitFor(params: WaitForParams, signal?: AbortSignal): Prom
 			const useDiff = !transition.useFullView;
 			const renderedOutline = foldToBudget(successorOutline).text;
 			const details: WaitForDetails = { tool: "wait_for", stateId: lastSnapshot.snapshotId, baseStateId: baseSnapshot.snapshotId, view: useDiff ? "diff" : "full", changes: useDiff ? transition.changes : undefined, found, gone: found && gone || undefined, timedOut, nodeCount: lastSnapshot.targets.length, text, role, value, scopeRef, outline: lastSnapshot.outline, renderedOutline };
-			const message = found ? (gone ? "Condition disappeared." : "Condition appeared.") : `Timed out after ${timeoutMs}ms waiting for condition.`;
+			let message = `Timed out after ${timeoutMs}ms waiting for condition.`;
+			if (found) message = gone ? "Condition disappeared." : "Condition appeared.";
 			return { content: [{ type: "text", text: `${message}\n${waitForViewText(successorOutline, lastSnapshot.snapshotId, transition)}` }], details };
 		};
 		do {
@@ -1618,8 +1629,8 @@ async function performWaitFor(params: WaitForParams, signal?: AbortSignal): Prom
 		outline: serializeOutline(refreshed.outline),
 		renderedOutline: foldToBudget(refreshed.outline).text,
 	};
-	const message = details.found ? (details.gone ? "Condition disappeared." : "Condition appeared.")
-		: `Timed out after ${raw.timeoutMs ?? timeoutMs}ms waiting for condition.`;
+	let message = `Timed out after ${raw.timeoutMs ?? timeoutMs}ms waiting for condition.`;
+	if (details.found) message = details.gone ? "Condition disappeared." : "Condition appeared.";
 	return { content: [{ type: "text", text: `${message}\n${waitForViewText(refreshed.outline, refreshed.capture.stateId, transition)}` }], details };
 }
 
@@ -1646,8 +1657,11 @@ async function performObserve(params: ObserveParams, signal?: AbortSignal): Prom
 	}
 	const state = operationState();
 	const mode = params.mode ?? "fused";
-	const image = mode === "semantic" ? "never" : mode === "visual" ? "always" : "auto";
-	const defaultReadText = mode === "semantic" ? "never" : mode === "visual" ? "always" : "auto";
+	let requestedImageMode: "never" | "always" | "auto" = "auto";
+	if (mode === "semantic") requestedImageMode = "never";
+	else if (mode === "visual") requestedImageMode = "always";
+	const image = requestedImageMode;
+	const defaultReadText = requestedImageMode;
 	const readText = params.readText ?? defaultReadText;
 	state.currentImageMode = normalizeImageMode(image);
 	const selection: ObserveTargetParams = { root: normalizeWindowSelector(params.root) };
@@ -1825,7 +1839,11 @@ async function dispatchUiTransaction(actions: UiAction[], target: ResolvedTarget
 	if ((headless || currentPlatformBackend.capabilities?.nativeTransactions) && currentPlatformBackend.actBatch) {
 		const actionState: ActionState = { currentFocus: false };
 		const batchPolicy = headless ? "ax_only" : "default";
-		const requests = actions.map((action) => helperActRequest(target, prepareUiAction(action, actionState, look, headless) as NativePreparedAction, batchPolicy));
+        const requests = actions.map((action) => {
+            const prepared = prepareUiAction(action, actionState, look, headless) as NativePreparedAction;
+            if (!headless && (prepared.establishesFocus || (prepared.action === "click" && "x" in prepared.target))) actionState.currentFocus = true;
+            return helperActRequest(target, prepared, batchPolicy);
+        });
 		const textLength = actions.reduce((sum, action) => sum + (action.text?.length ?? 0), 0);
 		const result = await currentPlatformBackend.actBatch(requests, { signal, timeoutMs: Math.max(COMMAND_TIMEOUT_MS, textLength * 25 + 6_000) });
 		if (!result.steps || result.steps.length === 0) throw new Error("Native action transaction returned no checked steps.");
@@ -1849,7 +1867,9 @@ async function dispatchUiTransaction(actions: UiAction[], target: ResolvedTarget
 
 function aggregateExecutions(steps: ExecutionTrace[]): ExecutionTrace {
 	const outcomes = steps.map((step) => step.outcome);
-	const outcome: ActOutcome = outcomes.includes("didnt") ? "didnt" : outcomes.includes("unknown") ? "unknown" : "worked";
+	let outcome: ActOutcome = "worked";
+	if (outcomes.includes("didnt")) outcome = "didnt";
+	else if (outcomes.includes("unknown")) outcome = "unknown";
 	const fallback = steps.find((step) => step.escalatedToForeground);
 	return executionTrace("act", steps.every((step) => step.variant === "stealth") ? "stealth" : "default", {
 		outcome,
@@ -1936,7 +1956,9 @@ export async function terminalDesktopActionResult(
 	const status = targetClosed ? "target_closed" : "post_action_observation_failed";
 	const rawMessage = error instanceof Error ? error.message : String(error);
 	const rootExpired = !targetClosed && /Root is not (available through Accessibility|owned by a running app)|root_not_found/.test(rawMessage);
-	const code = targetClosed ? "target_closed" : rootExpired ? "root_stale" : "post_action_observation_failed";
+	let code = "post_action_observation_failed";
+	if (targetClosed) code = "target_closed";
+	else if (rootExpired) code = "root_stale";
 	const message = rootExpired ? `Root expired or was never valid for observation (${rawMessage}). Rediscover with find_roots.` : rawMessage;
 	clearDesktopOperationState(operationState());
 	const details: TerminalDesktopActionDetails = {
@@ -1997,8 +2019,10 @@ async function performDesktopTransaction(params: ActParams, actions: UiAction[],
 					timeoutMs,
 				}, { signal, timeoutMs: timeoutMs + 2_000 });
 				const effectiveTimeoutMs = verification.timeoutMs ?? timeoutMs;
+				let verificationStatus: "verified" | "preexisting" | "failed" = "failed";
+				if (verification.found) verificationStatus = desiredWasPreexisting ? "preexisting" : "verified";
 				execution.verification = {
-					status: verification.found ? (desiredWasPreexisting ? "preexisting" : "verified") : "failed",
+					status: verificationStatus,
 					text: expectedText,
 					role: expectedRole,
 					value: expectedValue,
@@ -2120,8 +2144,9 @@ function managedBrowserExecutableCandidates(browser: "helium" | "chrome"): strin
 	const override = trimOrUndefined(process.env[overrideName]);
 	if (override) return [path.resolve(override)];
 
-	const platformCandidates = process.platform === "darwin"
-		? browser === "helium"
+	let platformCandidates: Array<string | undefined>;
+	if (process.platform === "darwin") {
+		platformCandidates = browser === "helium"
 			? [
 				"/Applications/Helium.app/Contents/MacOS/Helium",
 				path.join(os.homedir(), "Applications", "Helium.app", "Contents", "MacOS", "Helium"),
@@ -2129,35 +2154,36 @@ function managedBrowserExecutableCandidates(browser: "helium" | "chrome"): strin
 			: [
 				"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
 				path.join(os.homedir(), "Applications", "Google Chrome.app", "Contents", "MacOS", "Google Chrome"),
+			];
+	} else if (process.platform === "win32") {
+		platformCandidates = browser === "helium"
+			? [
+				process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, "Helium", "Application", "helium.exe"),
+				process.env.PROGRAMFILES && path.join(process.env.PROGRAMFILES, "Helium", "Application", "helium.exe"),
 			]
-		: process.platform === "win32"
-			? browser === "helium"
-				? [
-					process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, "Helium", "Application", "helium.exe"),
-					process.env.PROGRAMFILES && path.join(process.env.PROGRAMFILES, "Helium", "Application", "helium.exe"),
-				]
-				: [
-					process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, "Google", "Chrome", "Application", "chrome.exe"),
-					process.env.PROGRAMFILES && path.join(process.env.PROGRAMFILES, "Google", "Chrome", "Application", "chrome.exe"),
-					process.env["PROGRAMFILES(X86)"] && path.join(process.env["PROGRAMFILES(X86)"], "Google", "Chrome", "Application", "chrome.exe"),
-				]
-			: browser === "helium"
-				? [
-					"/usr/bin/helium",
-					"/usr/bin/helium-browser",
-					"/opt/helium/chrome",
-					path.join(os.homedir(), ".local", "helium", "chrome"),
-				]
-				: [
-					"/usr/bin/google-chrome",
-					"/usr/bin/google-chrome-stable",
-					"/usr/bin/chromium",
-					"/usr/bin/chromium-browser",
-					"/snap/bin/chromium",
-				];
-	const pathNames = browser === "helium"
-		? process.platform === "win32" ? ["helium.exe"] : ["helium", "helium-browser"]
-		: process.platform === "win32" ? ["chrome.exe"] : ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"];
+			: [
+				process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, "Google", "Chrome", "Application", "chrome.exe"),
+				process.env.PROGRAMFILES && path.join(process.env.PROGRAMFILES, "Google", "Chrome", "Application", "chrome.exe"),
+				process.env["PROGRAMFILES(X86)"] && path.join(process.env["PROGRAMFILES(X86)"], "Google", "Chrome", "Application", "chrome.exe"),
+			];
+	} else {
+		platformCandidates = browser === "helium"
+			? [
+				"/usr/bin/helium",
+				"/usr/bin/helium-browser",
+				"/opt/helium/chrome",
+				path.join(os.homedir(), ".local", "helium", "chrome"),
+			]
+			: [
+				"/usr/bin/google-chrome",
+				"/usr/bin/google-chrome-stable",
+				"/usr/bin/chromium",
+				"/usr/bin/chromium-browser",
+				"/snap/bin/chromium",
+			];
+	}
+	let pathNames = browser === "helium" ? ["helium", "helium-browser"] : ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"];
+	if (process.platform === "win32") pathNames = [browser === "helium" ? "helium.exe" : "chrome.exe"];
 	const pathCandidates = (process.env.PATH ?? "")
 		.split(path.delimiter)
 		.filter(Boolean)

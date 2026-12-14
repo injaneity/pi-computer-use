@@ -100,6 +100,30 @@ try {
     assert.equal(typed.details.execution.outcome, 'worked', JSON.stringify(typed.details.execution));
     assert.equal(node(typed, 'fixture_input').value, appended);
     console.log('PASS public act_ui typeText append + verified value postcondition');
+
+    await fixture();
+    const visual = await call('observe_ui', { root: root.windowRef, mode: 'visual' });
+    const clickInput = node(visual, 'fixture_input');
+    const clickX = Math.round(clickInput.rect.x + clickInput.rect.w / 2);
+    const clickY = Math.round(clickInput.rect.y + clickInput.rect.h / 2);
+    const focusText = ' 点击输入';
+    const focusedValue = clickInput.value + focusText;
+    const focused = await call('act_ui', {
+        stateId: stateId(visual),
+        actions: [
+            { action: 'click', x: clickX, y: clickY },
+            { action: 'typeText', text: focusText },
+        ],
+        expect: { ref: clickInput.ref, value: focusedValue, timeoutMs: 3000 },
+    });
+    assert.equal(focused.details.status, 'ok', JSON.stringify(focused.details));
+    assert.equal(focused.details.execution.outcome, 'worked', JSON.stringify(focused.details.execution));
+    assert.equal(node(focused, 'fixture_input').value, focusedValue);
+    console.log('PASS public click + focused typeText batch with verified value');
+    await call('act_ui', {
+        stateId: stateId(focused),
+        actions: [{ action: 'keypress', ref: focused.details.outline.root.ref, keys: ['Back'] }],
+    });
     console.log('Android fixture live checks passed. Screenshot: tmp/android-support/fixture.jpg');
 } finally {
     client.dispose();

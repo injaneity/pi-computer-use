@@ -265,6 +265,9 @@ final class AndroidActions {
             if (TouchGeometry.intersects(screenPoints, bounds.left, bounds.top, bounds.right, bounds.bottom))
                 throw new IllegalStateException("target_occluded: another window overlaps the touch path");
         }
+        boolean tap = !action.getString("action").equals("drag") && points.length() == 1;
+        AccessibilityNodeInfo beforeFocus = tap ? focusedNode(window, true) : null;
+        String beforeFocusId = beforeFocus == null ? null : UiSnapshot.identity(beforeFocus);
         GestureDescription gesture = new GestureDescription.Builder().setDisplayId(before.displayId)
             .addStroke(new GestureDescription.StrokeDescription(path, 0, TouchGeometry.strokeDurationMs(screenPoints))).build();
         CompletableFuture<Boolean> completion = new CompletableFuture<>();
@@ -284,6 +287,22 @@ final class AndroidActions {
                     catch (InterruptedException error) { interrupted = true; }
                 }
             } finally { if (interrupted) Thread.currentThread().interrupt(); }
+        }
+        if (tap && completed) {
+            try {
+                AccessibilityNodeInfo afterFocus = focusedNode(service.window(before.rootRef), true);
+                if (afterFocus != null && !afterFocus.isPassword()) {
+                    Rect bounds = new Rect(); afterFocus.getBoundsInScreen(bounds);
+                    float tx = screenPoints[0][0], ty = screenPoints[0][1];
+                    boolean inside = tx >= bounds.left - 2 && tx <= bounds.right + 2
+                        && ty >= bounds.top - 2 && ty <= bounds.bottom + 2;
+                    if (inside && !UiSnapshot.identity(afterFocus).equals(beforeFocusId)) {
+                        JSONObject verified = result("worked", true, "Tap verified editable focus at the touch point.");
+                        verified.getJSONObject("performed").put("delivery", "hid").put("grounding", "coordinates");
+                        return verified;
+                    }
+                }
+            } catch (RuntimeException ignored) { /* Focus verification is optional evidence. */ }
         }
         JSONObject result = result("unknown", completed, "Gesture delivery is not proof of application success. Observe and check the postcondition.");
         result.getJSONObject("performed").put("delivery", "hid").put("grounding", "coordinates");

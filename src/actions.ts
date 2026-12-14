@@ -90,9 +90,9 @@ function containsEditable(node: OutlineNode): boolean {
 	return node.children.some(containsEditable);
 }
 
-export function prepareAction(action: UiAction, state: ActionState, env: ActionEnvironment): PreparedAction {
+export function prepareAction(action: UiAction, _state: ActionState, env: ActionEnvironment): PreparedAction {
 	const operation = action.action;
-	const usesCurrentFocus = !env.headless && state.currentFocus && !action.ref && (operation === "typeText" || operation === "keypress");
+	const usesCurrentFocus = !env.headless && !action.ref && (operation === "typeText" || operation === "keypress");
 	const target = usesCurrentFocus ? focusedTarget(env) : nativeTarget(action, operation, env);
 	const establishesFocus = !env.headless && Boolean(action.ref) && (operation === "click" || operation === "press") && containsEditable(env.node(action.ref!));
 	const needsForeground = !env.headless && (operation === "click" || operation === "press") && "x" in target;
