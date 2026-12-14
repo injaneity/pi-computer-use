@@ -177,6 +177,25 @@ try {
     console.log('PASS keypress Backspace deletes at the reported selection');
 
     look = await fixture();
+    const clipValue = 'clip 123';
+    const setClip = await client.command('act', action(look, 'fixture_input', 'setText', {text: clipValue}));
+    assert.equal(setClip.outcome, 'worked', JSON.stringify(setClip));
+    look = await fixture();
+    const selectAll = await client.command('act', action(look, 'fixture_input', 'keypress', {keys: ['SelectAll']}));
+    assert.equal(selectAll.outcome, 'worked', JSON.stringify(selectAll));
+    look = await fixture();
+    const cut = await client.command('act', action(look, 'fixture_input', 'keypress', {keys: ['Cut']}));
+    assert.equal(cut.outcome, 'worked', JSON.stringify(cut));
+    const afterCut = await fixture();
+    assert.equal(afterCut.parsedOutline.nodes.find(item => item.identifier === 'dev.picomputeruse:id/fixture_input').value, '');
+    look = await fixture();
+    const paste = await client.command('act', action(look, 'fixture_input', 'keypress', {keys: ['Paste']}));
+    assert.equal(paste.outcome, 'worked', JSON.stringify(paste));
+    const afterPaste = await fixture();
+    assert.equal(afterPaste.parsedOutline.nodes.find(item => item.identifier === 'dev.picomputeruse:id/fixture_input').value, clipValue);
+    console.log('PASS keypress SelectAll, Cut, and Paste round-trip text');
+
+    look = await fixture();
     const horizontal = look.parsedOutline.nodes.find(item => item.identifier === 'dev.picomputeruse:id/fixture_horizontal');
     assert(horizontal?.wireRef, 'Horizontal fixture scroll area must exist');
     const firstItemBefore = look.parsedOutline.nodes.find(item => item.value === 'Horizontal item 1');

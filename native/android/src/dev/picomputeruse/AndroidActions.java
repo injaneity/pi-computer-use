@@ -104,7 +104,7 @@ final class AndroidActions {
             String key = Keys.normalize(keys.optString(0));
             if (key == null)
                 throw new IllegalArgumentException("unsupported_operation: key " + keys.optString(0) + " is not supported on Android");
-            if (("BACKSPACE".equals(key) || "DELETE".equals(key)) && target.has("ref")
+            if (Keys.isTextEdit(key) && target.has("ref")
                 && !observation.snapshot.nodes.get(target.getString("ref")).editable)
                 throw new IllegalArgumentException("unsupported_operation: " + key.toLowerCase(java.util.Locale.ROOT) + " target is not editable");
         }
@@ -164,7 +164,7 @@ final class AndroidActions {
         Thread.sleep(150); guard.check();
         if (name.equals("setText")) {
             AccessibilityNodeInfo after = observation.snapshot.resolve(service.window(before.rootRef), target.getString("ref"));
-            return result(params.getString("text").equals(UiSnapshot.string(after.getText())) ? "worked" : "unknown", true, "Compared the target's text after delivery.");
+            return result(params.getString("text").equals(UiSnapshot.valueText(after)) ? "worked" : "unknown", true, "Compared the target's text after delivery.");
         }
         String detail;
         try {
@@ -202,7 +202,7 @@ final class AndroidActions {
         if (!node.isEditable()) throw new IllegalArgumentException("unsupported_operation: typeText target is not editable");
         if (!UiSnapshot.has(node, AccessibilityNodeInfo.ACTION_SET_TEXT))
             throw new IllegalArgumentException("unsupported_operation: target does not advertise set text");
-        String existing = UiSnapshot.string(node.getText());
+        String existing = UiSnapshot.valueText(node);
         String next = existing + added;
         Bundle arguments = new Bundle();
         arguments.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, next);
@@ -213,10 +213,10 @@ final class AndroidActions {
         String actual;
         if (ref != null) {
             AccessibilityNodeInfo after = observation.snapshot.resolve(service.window(before.rootRef), ref);
-            actual = UiSnapshot.string(after.getText());
+            actual = UiSnapshot.valueText(after);
         } else {
             AccessibilityNodeInfo after = focusedNode(service.window(before.rootRef), true);
-            actual = after == null ? null : UiSnapshot.string(after.getText());
+            actual = after == null ? null : UiSnapshot.valueText(after);
         }
         boolean matched = next.equals(actual);
         return result(matched ? "worked" : "unknown", true,
@@ -237,8 +237,8 @@ final class AndroidActions {
             Thread.sleep(150); guard.check();
             return result("unknown", true, "Global key delivered; observe and check the postcondition.");
         }
-        if ("BACKSPACE".equals(key) || "DELETE".equals(key)) {
-            return deleteKey(action, observation, before, window, key, guard);
+        if (Keys.isTextEdit(key)) {
+            return textKey(action, observation, before, window, key, guard);
         }
         AccessibilityNodeInfo node = target.has("ref")
             ? observation.snapshot.resolve(window, target.getString("ref")) : focusedNode(window, false);
@@ -263,23 +263,73 @@ final class AndroidActions {
             : "UI changed after Enter; use an explicit postcondition to confirm the requested result.");
     }
 
-    private JSONObject deleteKey(JSONObject action, ComputerUseService.Observation observation, UiSnapshot before,
-                                 AccessibilityWindowInfo window, String key, BridgeServer.Guard guard) throws Exception {
-        JSONObject target = action.getJSONObject("target");
-        String ref = target.has("ref") ? target.getString("ref") : null;
+    private AccessibilityNodeInfo textTarget(String ref, ComputerUseService.Observation observation,
+                                             UiSnapshot before, AccessibilityWindowInfo window) throws Exception {
         AccessibilityNodeInfo node = ref != null
             ? observation.snapshot.resolve(window, ref) : focusedNode(window, true);
         if (node == null) throw new IllegalStateException("target_unavailable: no focused editable input");
         if (node.isPassword()) throw new IllegalStateException("protected_input: password fields are not supported");
         if (!node.isEditable()) throw new IllegalArgumentException("unsupported_operation: key target is not editable");
-        if (!UiSnapshot.has(node, AccessibilityNodeInfo.ACTION_SET_TEXT))
-            throw new IllegalArgumentException("unsupported_operation: target does not advertise set text");
-        String existing = UiSnapshot.string(node.getText());
+        return node;
+    }
+
+    private JSONObject textKey(JSONObject action, ComputerUseService.Observation observation, UiSnapshot before,
+                               AccessibilityWindowInfo window, String key, BridgeServer.Guard guard) throws Exception {
+        JSONObject target = action.getJSONObject("target");
+        String ref = target.has("ref") ? target.getString("ref") : null;
+        AccessibilityNodeInfo node = textTarget(ref, observation, before, window);
+        String existing = UiSnapshot.valueText(node);
         int start = node.getTextSelectionStart(), end = node.getTextSelectionEnd();
         if (start < 0 || end < 0 || start > existing.length() || end > existing.length()) {
             start = existing.length(); end = existing.length();
         }
         if (end < start) { int swap = start; start = end; end = swap; }
+        if ("SELECT_ALL".equals(key)) {
+            if (!UiSnapshot.has(node, AccessibilityNodeInfo.ACTION_SET_SELECTION))
+                throw new IllegalArgumentException("unsupported_operation: target does not advertise selection");
+            if (existing.isEmpty()) return result("worked", true, "Text is empty; selection stays empty.");
+            Bundle selection = new Bundle();
+            selection.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, 0);
+            selection.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, existing.length());
+            guard.check();
+            boolean delivered = node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, selection);
+            if (!delivered) return result("unknown", false, "Accessibility action returned false; side effects are not ruled out.");
+            Thread.sleep(150); guard.check();
+            AccessibilityNodeInfo after = textTarget(ref, observation, before, service.window(before.rootRef));
+            boolean matched = after.getTextSelectionStart() == 0 && after.getTextSelectionEnd() == existing.length();
+            return result(matched ? "worked" : "unknown", true,
+                matched ? "Compared the selection after select all." : "Selection could not be verified.");
+        }
+        if ("COPY".equals(key) || "CUT".equals(key)) {
+            int nativeAction = "COPY".equals(key) ? AccessibilityNodeInfo.ACTION_COPY : AccessibilityNodeInfo.ACTION_CUT;
+            if (!UiSnapshot.has(node, nativeAction))
+                throw new IllegalArgumentException("unsupported_operation: target does not advertise " + key.toLowerCase(java.util.Locale.ROOT));
+            if (end <= start) return result("didnt", false, "No text selection for " + key.toLowerCase(java.util.Locale.ROOT) + ".");
+            guard.check();
+            boolean delivered = node.performAction(nativeAction);
+            if (!delivered) return result("unknown", false, "Accessibility action returned false; side effects are not ruled out.");
+            Thread.sleep(150); guard.check();
+            if ("COPY".equals(key)) return result("unknown", true, "Copy delivered; clipboard content is not read.");
+            AccessibilityNodeInfo after = textTarget(ref, observation, before, service.window(before.rootRef));
+            String expected = existing.substring(0, start) + existing.substring(end);
+            boolean matched = expected.equals(UiSnapshot.valueText(after));
+            return result(matched ? "worked" : "unknown", true,
+                matched ? "Compared the target's text after cutting the selection." : "Cut result could not be verified.");
+        }
+        if ("PASTE".equals(key)) {
+            if (!UiSnapshot.has(node, AccessibilityNodeInfo.ACTION_PASTE))
+                throw new IllegalArgumentException("unsupported_operation: target does not advertise paste");
+            guard.check();
+            boolean delivered = node.performAction(AccessibilityNodeInfo.ACTION_PASTE);
+            if (!delivered) return result("unknown", false, "Accessibility action returned false; side effects are not ruled out.");
+            Thread.sleep(150); guard.check();
+            AccessibilityNodeInfo after = textTarget(ref, observation, before, service.window(before.rootRef));
+            boolean changed = !existing.equals(UiSnapshot.valueText(after));
+            return result(changed ? "worked" : "unknown", true,
+                changed ? "Observed text change after paste delivery." : "Paste delivered; no text change observed.");
+        }
+        if (!UiSnapshot.has(node, AccessibilityNodeInfo.ACTION_SET_TEXT))
+            throw new IllegalArgumentException("unsupported_operation: target does not advertise set text");
         String next; int cursor;
         if (start != end) {
             next = existing.substring(0, start) + existing.substring(end);
@@ -299,9 +349,8 @@ final class AndroidActions {
         boolean delivered = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments);
         if (!delivered) return result("unknown", false, "Accessibility action returned false; side effects are not ruled out.");
         Thread.sleep(150); guard.check();
-        AccessibilityNodeInfo after = ref != null
-            ? observation.snapshot.resolve(service.window(before.rootRef), ref) : focusedNode(service.window(before.rootRef), true);
-        boolean matched = after != null && next.equals(UiSnapshot.string(after.getText()));
+        AccessibilityNodeInfo after = textTarget(ref, observation, before, service.window(before.rootRef));
+        boolean matched = next.equals(UiSnapshot.valueText(after));
         if (matched && UiSnapshot.has(after, AccessibilityNodeInfo.ACTION_SET_SELECTION)) {
             Bundle selection = new Bundle();
             selection.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, cursor);

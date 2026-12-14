@@ -20,6 +20,16 @@ public final class Keys {
             case "delete":
             case "del":
                 return "DELETE";
+            case "selectall":
+            case "select all":
+            case "select_all":
+                return "SELECT_ALL";
+            case "copy":
+                return "COPY";
+            case "cut":
+                return "CUT";
+            case "paste":
+                return "PASTE";
             case "home":
                 return "HOME";
             case "recents":
@@ -27,5 +37,9 @@ public final class Keys {
             default:
                 return null;
         }
+    }
+    public static boolean isTextEdit(String key) {
+        return "BACKSPACE".equals(key) || "DELETE".equals(key) || "SELECT_ALL".equals(key)
+            || "COPY".equals(key) || "CUT".equals(key) || "PASTE".equals(key);
     }
 }

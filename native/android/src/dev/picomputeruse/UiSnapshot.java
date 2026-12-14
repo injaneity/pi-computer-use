@@ -26,7 +26,7 @@ public final class UiSnapshot {
             this.bounds = new Rect(); node.getBoundsInScreen(bounds);
             this.role = role(node);
             this.truncated = json.optBoolean("truncated");
-            String liveText = this.password ? "" : string(node.getText());
+            String liveText = valueText(node);
             String liveDescription = this.password ? "" : string(node.getContentDescription());
             this.fullText = liveText.length() > this.text.length()
                 ? liveText.substring(0, Math.min(liveText.length(), MAX_READ_TEXT_CHARS)) : this.text;
@@ -96,7 +96,7 @@ public final class UiSnapshot {
             .put("nativeIdentity", identity(node))
             .put("identifier", bounded(node.getViewIdResourceName())).put("title", hidden ? "" : bounded(node.getContentDescription()))
             .put("description", hidden ? "Protected input" : bounded(node.getHintText()))
-            .put("value", hidden ? "" : bounded(node.getText())).put("canPress", press && node.isEnabled() && !hidden)
+            .put("value", hidden ? "" : bounded(valueText(node))).put("canPress", press && node.isEnabled() && !hidden)
             .put("canFocus", node.isFocusable() && !hidden).put("canSetValue", set && node.isEnabled())
             .put("canScroll", node.isScrollable()).put("isTextInput", node.isEditable() && !hidden)
             .put("focused", node.isFocused()).put("offscreen", !node.isVisibleToUser()).put("checked", node.isChecked())
@@ -225,7 +225,7 @@ public final class UiSnapshot {
             throw new IllegalStateException("stale_element: target identity changed");
         if (node.isPassword()) throw new IllegalStateException("protected_input: password fields are not supported");
         if (checkLabel && !expected.editable) {
-            String liveText = string(node.getText());
+            String liveText = valueText(node);
             String liveDescription = string(node.getContentDescription());
             if (liveText.length() != expected.textLength || liveText.hashCode() != expected.textHash
                 || liveDescription.length() != expected.descriptionLength || liveDescription.hashCode() != expected.descriptionHash)
@@ -251,6 +251,10 @@ public final class UiSnapshot {
         return "AXGroup";
     }
     static String string(CharSequence value) { return value == null ? "" : value.toString(); }
+    static String valueText(AccessibilityNodeInfo node) {
+        if (node.isPassword() || node.isShowingHintText()) return "";
+        return string(node.getText());
+    }
     private static String shortString(CharSequence value) { String text = string(value); return text.substring(0, Math.min(1024, text.length())); }
     static JSONObject rect(double x, double y, double width, double height) throws Exception {
         return new JSONObject().put("x", x).put("y", y).put("w", Math.max(0, width)).put("h", Math.max(0, height));
