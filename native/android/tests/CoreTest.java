@@ -44,6 +44,11 @@ public final class CoreTest {
         store.clear();
         rejects(() -> store.get(c), "clear revokes all states");
         rejects(() -> store.get(null), "null id rejected");
+        check("BACK".equals(Keys.normalize(" Back ")), "back key");
+        check("ENTER".equals(Keys.normalize("Return")), "return key");
+        check("HOME".equals(Keys.normalize("home")), "home key");
+        check(Keys.normalize("F12") == null, "unknown key rejected");
+        check(Keys.normalize(null) == null, "null key rejected");
         SnapshotStore<String> other = new SnapshotStore<>(2, 1000, clock::get);
         check(!other.put("fresh").equals(d), "session generation prevents identity reuse");
         System.out.println("Android core checks passed (auth, expiry, eviction, stale writes, generations).");

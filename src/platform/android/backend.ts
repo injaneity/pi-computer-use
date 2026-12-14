@@ -62,7 +62,7 @@ export function createAndroidBackend(transport?: Transport): ComputerUsePlatform
 	const roots = async (signal?: AbortSignal): Promise<PlatformRoot[]> => parseAndroidRoots(await helper().command("listRoots", {}, { signal }));
 	return {
 		name: "android",
-		capabilities: { ocr: false, scopedRefresh: false, nativeTransactions: true, snapshotText: true },
+		capabilities: { ocr: false, scopedRefresh: true, nativeTransactions: true, snapshotText: true },
 		shutdown() { client?.dispose(); client = undefined; },
 		async ensureReady(_ctx, state, signal) {
 			const raw = record(await helper().command("diagnostics", {}, { signal, timeoutMs: 5000 }));

@@ -16,13 +16,34 @@ public final class UiSnapshot {
     public static final class Node {
         final String path, identity, text, description, role;
         final Rect bounds;
-        final boolean password, editable, checked;
+        final boolean password, editable, checked, truncated;
+        final int textHash, textLength, descriptionHash, descriptionLength;
         Node(String path, AccessibilityNodeInfo node, JSONObject json) {
             this.path = path; this.identity = identity(node); this.password = node.isPassword();
             this.text = json.optString("value"); this.description = json.optString("title");
             this.editable = node.isEditable(); this.checked = node.isChecked();
             this.bounds = new Rect(); node.getBoundsInScreen(bounds);
             this.role = role(node);
+            this.truncated = json.optBoolean("truncated");
+            String fullText = this.password ? "" : string(node.getText());
+            String fullDescription = this.password ? "" : string(node.getContentDescription());
+            this.textHash = fullText.hashCode(); this.textLength = fullText.length();
+            this.descriptionHash = fullDescription.hashCode(); this.descriptionLength = fullDescription.length();
+        }
+        Node(Node source) {
+            this.path = source.path; this.identity = source.identity; this.text = source.text;
+            this.description = source.description; this.role = source.role;
+            this.bounds = new Rect(source.bounds); this.password = source.password;
+            this.editable = source.editable; this.checked = source.checked; this.truncated = source.truncated;
+            this.textHash = source.textHash; this.textLength = source.textLength;
+            this.descriptionHash = source.descriptionHash; this.descriptionLength = source.descriptionLength;
+        }
+    }
+    static final class ScopedView {
+        final Map<String, Node> nodes;
+        final Map<String, String> refsByPath;
+        ScopedView(Map<String, Node> nodes, Map<String, String> refsByPath) {
+            this.nodes = nodes; this.refsByPath = refsByPath;
         }
     }
     final String rootRef, packageName, treeJson, fingerprint;
@@ -45,6 +66,17 @@ public final class UiSnapshot {
         JSONObject tree = visit(root, "0", 0);
         treeJson = tree.toString(); fingerprint = digest(treeJson);
         nodes = Collections.unmodifiableMap(new LinkedHashMap<>(building)); truncated = cut;
+    }
+
+    private UiSnapshot(UiSnapshot source, Map<String, Node> scopedNodes, boolean scopedTruncated) {
+        this.rootRef = source.rootRef; this.packageName = source.packageName; this.treeJson = source.treeJson;
+        this.fingerprint = source.fingerprint; this.windowId = source.windowId; this.displayId = source.displayId;
+        this.rotation = source.rotation; this.bounds = new Rect(source.bounds);
+        this.nodes = Collections.unmodifiableMap(new LinkedHashMap<>(scopedNodes)); this.truncated = scopedTruncated;
+    }
+
+    UiSnapshot withScopedNodes(Map<String, Node> scopedNodes, boolean scopedTruncated) {
+        return new UiSnapshot(this, scopedNodes, scopedTruncated);
     }
 
     private JSONObject visit(AccessibilityNodeInfo node, String path, int depth) throws Exception {
@@ -95,17 +127,89 @@ public final class UiSnapshot {
         return tree;
     }
 
+    /** Rebuild a subtree outline while carrying the base observation's live node refs. */
+    ScopedView scopedView(String scopePath, String scopeRef, UiSnapshot base) {
+        Map<String, String> baseRefByPath = new HashMap<>();
+        for (Map.Entry<String, Node> entry : base.nodes.entrySet()) {
+            String path = entry.getValue().path;
+            if (path.equals(scopePath) || path.startsWith(scopePath + ".")) baseRefByPath.put(path, entry.getKey());
+        }
+        Map<String, String> refsByPath = new LinkedHashMap<>();
+        Map<String, Node> scopedNodes = new LinkedHashMap<>();
+        boolean foundRoot = false;
+        for (Map.Entry<String, Node> entry : nodes.entrySet()) {
+            String path = entry.getValue().path;
+            if (!path.equals(scopePath) && !path.startsWith(scopePath + ".")) continue;
+            if (path.equals(scopePath)) foundRoot = true;
+            String ref;
+            if (path.equals(scopePath)) {
+                ref = scopeRef;
+            } else {
+                String baseRef = baseRefByPath.get(path);
+                Node baseNode = baseRef == null ? null : base.nodes.get(baseRef);
+                ref = baseNode != null && baseNode.identity.equals(entry.getValue().identity) ? baseRef : entry.getKey();
+            }
+            refsByPath.put(path, ref);
+            scopedNodes.put(ref, new Node(entry.getValue()));
+        }
+        if (!foundRoot) throw new IllegalStateException("stale_element: scope node is no longer available");
+        return new ScopedView(scopedNodes, refsByPath);
+    }
+
+    JSONObject scopedOutline(String scopePath, Map<String, String> refsByPath, double scaleX, double scaleY, boolean[] truncatedOut) throws Exception {
+        JSONObject tree = new JSONObject(treeJson);
+        JSONObject node = findByPath(tree, scopePath);
+        if (node == null) throw new IllegalStateException("stale_element: scope node is unavailable in the current outline");
+        JSONObject scoped = new JSONObject(node.toString());
+        rewriteScoped(scoped, refsByPath, scaleX, scaleY, truncatedOut);
+        return scoped;
+    }
+
+    private static JSONObject findByPath(JSONObject node, String path) throws Exception {
+        if (path.equals(node.optString("ref"))) return node;
+        JSONArray children = node.getJSONArray("children");
+        for (int i = 0; i < children.length(); i++) {
+            JSONObject found = findByPath(children.getJSONObject(i), path);
+            if (found != null) return found;
+        }
+        return null;
+    }
+
+    private static void rewriteScoped(JSONObject node, Map<String, String> refsByPath, double sx, double sy, boolean[] truncatedOut) throws Exception {
+        String path = node.getString("ref");
+        String ref = refsByPath.get(path);
+        if (ref == null) throw new IllegalStateException("stale_element: scoped subtree changed during refresh");
+        node.put("ref", ref);
+        node.remove("nativeIdentity");
+        if (node.optBoolean("truncated")) truncatedOut[0] = true;
+        scaleRect(node.getJSONObject("rect"), sx, sy);
+        JSONArray children = node.getJSONArray("children");
+        for (int i = 0; i < children.length(); i++) rewriteScoped(children.getJSONObject(i), refsByPath, sx, sy, truncatedOut);
+    }
+
     private static void scale(JSONObject node, double sx, double sy, String prefix) throws Exception {
         node.put("ref", prefix + node.getString("ref"));
         node.remove("nativeIdentity");
-        JSONObject r = node.getJSONObject("rect");
-        r.put("x", r.getDouble("x") * sx).put("y", r.getDouble("y") * sy)
-            .put("w", r.getDouble("w") * sx).put("h", r.getDouble("h") * sy);
+        scaleRect(node.getJSONObject("rect"), sx, sy);
         JSONArray children = node.getJSONArray("children");
         for (int i = 0; i < children.length(); i++) scale(children.getJSONObject(i), sx, sy, prefix);
     }
 
+    private static void scaleRect(JSONObject r, double sx, double sy) throws Exception {
+        r.put("x", r.getDouble("x") * sx).put("y", r.getDouble("y") * sy)
+            .put("w", r.getDouble("w") * sx).put("h", r.getDouble("h") * sy);
+    }
+
     public AccessibilityNodeInfo resolve(AccessibilityWindowInfo window, String ref) {
+        return resolve(window, ref, true);
+    }
+
+    /** Scope validation checks identity and availability without treating a changing label as a different node. */
+    public AccessibilityNodeInfo resolveStable(AccessibilityWindowInfo window, String ref) {
+        return resolve(window, ref, false);
+    }
+
+    private AccessibilityNodeInfo resolve(AccessibilityWindowInfo window, String ref, boolean checkLabel) {
         Node expected = nodes.get(ref);
         if (expected == null) throw new IllegalStateException("stale_element: ref does not belong to this observation");
         AccessibilityNodeInfo node = window.getRoot();
@@ -113,9 +217,14 @@ public final class UiSnapshot {
         for (int i = 1; i < path.length && node != null; i++) node = node.getChild(Integer.parseInt(path[i]));
         if (node == null || !node.refresh() || !expected.identity.equals(identity(node)))
             throw new IllegalStateException("stale_element: target identity changed");
-        if (!expected.editable && (!expected.text.equals(string(node.getText())) || !expected.description.equals(string(node.getContentDescription()))))
-            throw new IllegalStateException("stale_element: target label changed");
         if (node.isPassword()) throw new IllegalStateException("protected_input: password fields are not supported");
+        if (checkLabel && !expected.editable) {
+            String liveText = string(node.getText());
+            String liveDescription = string(node.getContentDescription());
+            if (liveText.length() != expected.textLength || liveText.hashCode() != expected.textHash
+                || liveDescription.length() != expected.descriptionLength || liveDescription.hashCode() != expected.descriptionHash)
+                throw new IllegalStateException("stale_element: target label changed");
+        }
         if (!node.isEnabled() || !node.isVisibleToUser()) throw new IllegalStateException("target_unavailable: target is not visible and enabled");
         return node;
     }

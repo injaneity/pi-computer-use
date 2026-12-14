@@ -88,6 +88,18 @@ try {
     const waited = await call('wait_for', { stateId: stateId(saved), text: `Saved: ${text}`, timeoutMs: 1000 });
     assert.equal(waited.details.found, true);
     console.log('PASS public read_text + wait_for on saved result');
+
+    await fixture();
+    const appended = `${text} 追加`;
+    const typed = await call('act_ui', {
+        stateId: stateId(saved),
+        actions: [{ action: 'typeText', ref: node(saved, 'fixture_input').ref, text: ' 追加' }],
+        expect: { ref: node(saved, 'fixture_input').ref, value: appended, timeoutMs: 2000 },
+    });
+    assert.equal(typed.details.status, 'ok', JSON.stringify(typed.details));
+    assert.equal(typed.details.execution.outcome, 'worked', JSON.stringify(typed.details.execution));
+    assert.equal(node(typed, 'fixture_input').value, appended);
+    console.log('PASS public act_ui typeText append + verified value postcondition');
     console.log('Android fixture live checks passed. Screenshot: tmp/android-support/fixture.jpg');
 } finally {
     client.dispose();

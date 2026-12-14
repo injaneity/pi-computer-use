@@ -35,6 +35,10 @@ public final class TouchGeometryTest {
         expect(true,path(50,50,50,50),40,40,60,60,"Zero-length segment inside");
         invalid(() -> TouchGeometry.intersects(null,0,0,10,10));
         invalid(() -> TouchGeometry.intersects(new float[0][],0,0,10,10));
+        if (TouchGeometry.strokeDurationMs(path(10,10)) != 80) throw new AssertionError("Tap duration");
+        if (TouchGeometry.strokeDurationMs(path(0,0,100,0)) != 300) throw new AssertionError("Short drag is clamped");
+        if (TouchGeometry.strokeDurationMs(path(0,0,1000,0)) != 600) throw new AssertionError("Drag scales with distance");
+        if (TouchGeometry.strokeDurationMs(path(0,0,1000,1000)) != 766) throw new AssertionError("Diagonal drag scales with distance");
         invalid(() -> TouchGeometry.intersects(new float[][]{{1}},0,0,10,10));
         invalid(() -> TouchGeometry.intersects(path(Float.NaN,1),0,0,10,10));
         invalid(() -> TouchGeometry.intersects(path(1,1),0,0,Double.POSITIVE_INFINITY,10));

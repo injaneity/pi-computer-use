@@ -26,6 +26,7 @@ const transport = {
 };
 const backend = createAndroidBackend(transport);
 assert.equal(backend.name, 'android');
+assert.equal(backend.capabilities?.scopedRefresh, true, 'Android exposes scoped refresh');
 assert.equal((await backend.ensureReady({}, {lastPermissionCheckAt:0})).helperDiagnostics.os, 'android');
 invariants = []; await assert.rejects(backend.ensureReady({}, {lastPermissionCheckAt:0}), /contract/); invariants = [...REQUIRED_PLATFORM_INVARIANTS];
 assert.equal((await backend.listApps()).length, 2);
@@ -35,6 +36,10 @@ assert.deepEqual(await backend.listRoots({pid:42}), []);
 assert.equal((await backend.getFrontmost()).bundleId, 'one');
 assert.equal((await backend.focusWindow({rootRef:'android:session:2'})).focused, false);
 assert.equal((await backend.observe({target:{rootRef:'android:session:1'},readText:'never',includeImage:false})).parsedOutline.nodes.length, 1);
+assert.equal((await backend.observe({target:{rootRef:'android:session:1'},baseLookId:'look:1',scopeRef:'owned:0',readText:'never',includeImage:false})).lookId, 'look:1');
+const scopedLookCall = calls.filter(call => call.cmd === 'look').at(-1);
+assert.equal(scopedLookCall.args.baseLookId, 'look:1', 'Scoped look forwards baseLookId');
+assert.equal(scopedLookCall.args.scopeRef, 'owned:0', 'Scoped look forwards scopeRef');
 await assert.rejects(backend.observe({target:{pid:1},readText:'never'}), /rootRef/);
 assert.equal((await backend.act({lookId:'look:1',action:'press',target:{ref:'owned:0'},policy:'default',params:{}})).outcome, 'unknown');
 assert.equal((await backend.actBatch([])).stoppedAt, 1);

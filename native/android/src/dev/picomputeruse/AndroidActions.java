@@ -1,5 +1,6 @@
 package dev.picomputeruse;
 
+import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.GestureDescription;
 import android.graphics.Path;
 import android.graphics.Rect;
@@ -43,7 +44,6 @@ final class AndroidActions {
                 UiSnapshot before = service.snapshot(observation.snapshot.rootRef);
                 requireUnchanged(current, before);
                 result = execute(actions.getJSONObject(i), observation, before, guard);
-                current = service.snapshot(observation.snapshot.rootRef);
             } catch (Exception error) {
                 // An exception can occur after dispatch. Do not invent a delivery class or claim no delivery.
                 result = new JSONObject().put("outcome", "unknown")
@@ -52,8 +52,21 @@ final class AndroidActions {
                 String code = message.contains(":") ? message.substring(0, message.indexOf(':')) : "execution_unknown";
                 result.put("error", new JSONObject().put("code", code).put("message", message));
             }
-            steps.put(result);
             outcome = result.getString("outcome");
+            if (outcome.equals("worked")) {
+                try { current = service.snapshot(observation.snapshot.rootRef); }
+                catch (Exception afterError) {
+                    // The action claimed success, but the successor root is gone. Keep the delivery evidence and stop.
+                    result.put("outcome", "unknown");
+                    JSONObject evidence = result.optJSONObject("evidence");
+                    if (evidence != null) {
+                        String reason = evidence.optString("reason", "");
+                        evidence.put("reason", (reason.isEmpty() ? "" : reason + " ") + "Post-action observation failed: " + afterError.getMessage());
+                    }
+                    outcome = "unknown";
+                }
+            }
+            steps.put(result);
             if (!outcome.equals("worked")) { stoppedAt = i; break; }
         }
         JSONObject result = new JSONObject().put("outcome", outcome).put("steps", steps)
@@ -70,26 +83,39 @@ final class AndroidActions {
         if (!(policy.equals("foreground") || policy.equals("default") || policy.equals("background") || policy.equals("ax_only")))
             throw new IllegalArgumentException("invalid_request: invalid delivery policy");
         JSONObject target = action.getJSONObject("target");
-        boolean physical = !target.has("ref") || name.equals("drag");
+        boolean semanticFocus = (name.equals("typeText") || name.equals("keypress")) && !target.has("ref");
+        boolean physical = (!target.has("ref") && !semanticFocus) || name.equals("drag");
         if (policy.equals("background") || policy.equals("ax_only"))
             throw new IllegalStateException("foreground_required: Android preview does not guarantee focus-preserving background actions");
         if (physical && !name.equals("click") && !name.equals("press") && !name.equals("drag"))
             throw new IllegalArgumentException("unsupported_operation: use a scrollable ref for scroll, or drag.path for a swipe");
         if (observation.snapshot.truncated) throw new IllegalStateException("incomplete_observation: act only from a complete UI observation");
-        if (!name.equals("press") && !name.equals("click") && !name.equals("setText") && !name.equals("scroll") && !name.equals("drag"))
-            throw new IllegalArgumentException("unsupported_operation: " + name + " is not available in the initial Android preview");
+        if (!name.equals("press") && !name.equals("click") && !name.equals("setText") && !name.equals("typeText") && !name.equals("keypress") && !name.equals("scroll") && !name.equals("drag"))
+            throw new IllegalArgumentException("unsupported_operation: " + name + " is not available on Android");
         if (!params.optString("button", "left").equals("left") || params.optInt("clickCount", 1) != 1)
             throw new IllegalArgumentException("unsupported_operation: only a single primary click is supported");
         if (name.equals("setText") && (!target.has("ref") || !params.has("text") || params.getString("text").length() > 8192))
             throw new IllegalArgumentException("invalid_request: setText needs a ref and at most 8192 characters");
+        if (name.equals("typeText") && (!params.has("text") || params.getString("text").length() > 8192))
+            throw new IllegalArgumentException("invalid_request: typeText needs at most 8192 characters");
+        if (name.equals("keypress")) {
+            JSONArray keys = params.optJSONArray("keys");
+            if (keys == null || keys.length() != 1) throw new IllegalArgumentException("invalid_request: keypress needs exactly one key");
+            if (Keys.normalize(keys.optString(0)) == null)
+                throw new IllegalArgumentException("unsupported_operation: key " + keys.optString(0) + " is not supported on Android");
+        }
         if (target.has("ref") && !observation.snapshot.nodes.containsKey(target.getString("ref")))
             throw new IllegalArgumentException("stale_element: ref does not belong to this observation");
+        if (name.equals("typeText") && target.has("ref") && !observation.snapshot.nodes.get(target.getString("ref")).editable)
+            throw new IllegalArgumentException("unsupported_operation: typeText target is not editable");
         if (physical && !observation.image) throw new IllegalStateException("image_required: coordinate input requires an image-bearing observation");
         if (name.equals("drag")) {
             JSONArray path = params.getJSONArray("path");
             if (path.length() < 2 || path.length() > 100) throw new IllegalArgumentException("invalid_request: drag path needs 2 to 100 points");
             for (int i = 0; i < path.length(); i++) point(path.getJSONObject(i), observation);
-        } else if (!target.has("ref")) point(target.has("focus") ? target.getJSONObject("focus") : target, observation);
+        } else if (!target.has("ref") && !semanticFocus) {
+            point(target.has("focus") ? target.getJSONObject("focus") : target, observation);
+        }
     }
 
     private JSONObject execute(JSONObject action, ComputerUseService.Observation observation, UiSnapshot before, BridgeServer.Guard guard) throws Exception {
@@ -98,6 +124,8 @@ final class AndroidActions {
         JSONObject params = action.optJSONObject("params"); if (params == null) params = new JSONObject();
         AccessibilityWindowInfo window = service.window(before.rootRef);
         if (!window.isActive() && !window.isFocused()) throw new IllegalStateException("foreground_required: open the target app manually before acting");
+        if (name.equals("typeText")) return typeText(action, observation, before, window, guard);
+        if (name.equals("keypress")) return keypress(action, observation, before, window, guard);
         if (!target.has("ref") || name.equals("drag")) return gesture(action, observation, before, guard);
         AccessibilityNodeInfo node = observation.snapshot.resolve(window, target.getString("ref"));
         int nativeAction;
@@ -124,11 +152,97 @@ final class AndroidActions {
             AccessibilityNodeInfo after = observation.snapshot.resolve(service.window(before.rootRef), target.getString("ref"));
             return result(params.getString("text").equals(UiSnapshot.string(after.getText())) ? "worked" : "unknown", true, "Compared the target's text after delivery.");
         }
+        String detail;
+        try {
+            UiSnapshot after = service.snapshot(before.rootRef);
+            // State change is evidence, not proof of an arbitrary button's application-level meaning.
+            detail = before.fingerprint.equals(after.fingerprint)
+                ? "Action accepted; no verified result. Use an explicit postcondition."
+                : "UI changed after delivery; use an explicit postcondition to confirm the requested result.";
+        } catch (RuntimeException observeError) {
+            detail = "Action delivered; the source window changed or closed before verification (" + observeError.getMessage() + ").";
+        }
+        return result("unknown", true, detail);
+    }
+
+    private static AccessibilityNodeInfo focusedNode(AccessibilityWindowInfo window, boolean requireEditable) throws Exception {
+        AccessibilityNodeInfo root = window.getRoot();
+        if (root == null) return null;
+        AccessibilityNodeInfo focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+        if (focused == null && !requireEditable) focused = root.findFocus(AccessibilityNodeInfo.FOCUS_ACCESSIBILITY);
+        if (focused == null || !focused.isEnabled() || !focused.isVisibleToUser()) return null;
+        if (requireEditable && !focused.isEditable()) return null;
+        return focused;
+    }
+
+    private JSONObject typeText(JSONObject action, ComputerUseService.Observation observation, UiSnapshot before,
+                                AccessibilityWindowInfo window, BridgeServer.Guard guard) throws Exception {
+        JSONObject target = action.getJSONObject("target");
+        JSONObject params = action.getJSONObject("params");
+        String added = params.getString("text");
+        String ref = target.has("ref") ? target.getString("ref") : null;
+        AccessibilityNodeInfo node = ref != null
+            ? observation.snapshot.resolve(window, ref) : focusedNode(window, true);
+        if (node == null) throw new IllegalStateException("target_unavailable: no focused editable input");
+        if (node.isPassword()) throw new IllegalStateException("protected_input: password fields are not supported");
+        if (!node.isEditable()) throw new IllegalArgumentException("unsupported_operation: typeText target is not editable");
+        if (!UiSnapshot.has(node, AccessibilityNodeInfo.ACTION_SET_TEXT))
+            throw new IllegalArgumentException("unsupported_operation: target does not advertise set text");
+        String existing = UiSnapshot.string(node.getText());
+        String next = existing + added;
+        Bundle arguments = new Bundle();
+        arguments.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, next);
+        guard.check();
+        boolean delivered = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments);
+        if (!delivered) return result("unknown", false, "Accessibility action returned false; side effects are not ruled out.");
+        Thread.sleep(150); guard.check();
+        String actual;
+        if (ref != null) {
+            AccessibilityNodeInfo after = observation.snapshot.resolve(service.window(before.rootRef), ref);
+            actual = UiSnapshot.string(after.getText());
+        } else {
+            AccessibilityNodeInfo after = focusedNode(service.window(before.rootRef), true);
+            actual = after == null ? null : UiSnapshot.string(after.getText());
+        }
+        boolean matched = next.equals(actual);
+        return result(matched ? "worked" : "unknown", true,
+            matched ? "Compared the target's text after appending at the end." : "Inserted text could not be verified against the target.");
+    }
+
+    private JSONObject keypress(JSONObject action, ComputerUseService.Observation observation, UiSnapshot before,
+                                AccessibilityWindowInfo window, BridgeServer.Guard guard) throws Exception {
+        JSONObject target = action.getJSONObject("target");
+        JSONArray keys = action.getJSONObject("params").getJSONArray("keys");
+        String key = Keys.normalize(keys.getString(0));
+        guard.check();
+        if ("BACK".equals(key) || "HOME".equals(key)) {
+            int global = "BACK".equals(key) ? AccessibilityService.GLOBAL_ACTION_BACK : AccessibilityService.GLOBAL_ACTION_HOME;
+            boolean performed = service.performGlobalAction(global);
+            if (!performed) return result("unknown", false, "Global action returned false; delivery is not guaranteed.");
+            Thread.sleep(150); guard.check();
+            return result("unknown", true, "Global key delivered; observe and check the postcondition.");
+        }
+        AccessibilityNodeInfo node = target.has("ref")
+            ? observation.snapshot.resolve(window, target.getString("ref")) : focusedNode(window, false);
+        if (node == null) throw new IllegalStateException("target_unavailable: no focused control for Enter");
+        if (node.isPassword()) throw new IllegalStateException("protected_input: password fields are not supported");
+        int imeEnter = AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId();
+        if (!UiSnapshot.has(node, imeEnter) && !UiSnapshot.has(node, AccessibilityNodeInfo.ACTION_CLICK)) {
+            AccessibilityNodeInfo editable = focusedNode(window, true);
+            if (editable != null && UiSnapshot.has(editable, imeEnter)) node = editable;
+        }
+        int nativeAction;
+        if (UiSnapshot.has(node, imeEnter)) nativeAction = imeEnter;
+        else if (UiSnapshot.has(node, AccessibilityNodeInfo.ACTION_CLICK)) nativeAction = AccessibilityNodeInfo.ACTION_CLICK;
+        else throw new IllegalArgumentException("unsupported_operation: target does not advertise Enter");
+        guard.check();
+        boolean delivered = node.performAction(nativeAction);
+        if (!delivered) return result("unknown", false, "Accessibility action returned false; side effects are not ruled out.");
+        Thread.sleep(150); guard.check();
         UiSnapshot after = service.snapshot(before.rootRef);
-        // State change is evidence, not proof of an arbitrary button's application-level meaning.
         return result("unknown", true, before.fingerprint.equals(after.fingerprint)
-            ? "Action accepted; no verified result. Use an explicit postcondition."
-            : "UI changed after delivery; use an explicit postcondition to confirm the requested result.");
+            ? "Enter accepted; no verified result. Use an explicit postcondition."
+            : "UI changed after Enter; use an explicit postcondition to confirm the requested result.");
     }
 
     private JSONObject gesture(JSONObject action, ComputerUseService.Observation observation, UiSnapshot before, BridgeServer.Guard guard) throws Exception {
@@ -152,7 +266,7 @@ final class AndroidActions {
                 throw new IllegalStateException("target_occluded: another window overlaps the touch path");
         }
         GestureDescription gesture = new GestureDescription.Builder().setDisplayId(before.displayId)
-            .addStroke(new GestureDescription.StrokeDescription(path, 0, points.length() == 1 ? 80 : 400)).build();
+            .addStroke(new GestureDescription.StrokeDescription(path, 0, TouchGeometry.strokeDurationMs(screenPoints))).build();
         CompletableFuture<Boolean> completion = new CompletableFuture<>();
         guard.check();
         boolean dispatched = service.dispatchGesture(gesture, new android.accessibilityservice.AccessibilityService.GestureResultCallback() {

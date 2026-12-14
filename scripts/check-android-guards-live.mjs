@@ -31,7 +31,7 @@ try {
     const second = await fixture();
     await rejectCode(client.command('readText',{lookId:second.lookId,elementRef:ref(look,'fixture_input')}), 'stale_element');
     await rejectCode(client.command('act',action(look,'fixture_input','setText',{text:'must not be written'},'ax_only')), 'foreground_required');
-    await rejectCode(client.command('act',action(look,'fixture_input','keypress',{keys:['ENTER']})), 'unsupported_operation');
+    await rejectCode(client.command('act',action(look,'fixture_input','keypress',{keys:['F12']})), 'unsupported_operation');
     await rejectCode(client.command('act',{lookId:look.lookId,action:'click',target:{x:1,y:1},params:{},policy:'default'}), 'image_required');
     console.log('PASS native ref ownership, headless/unsupported input, image-required guards');
 
@@ -89,5 +89,60 @@ try {
     assert.equal(tap.performed?.delivery,'hid',JSON.stringify(tap));
     assert.equal(tap.evidence.delivered,true,JSON.stringify(tap));
     console.log('PASS screenshot-coordinate bounds + physical tap; delivered gesture remains unknown');
+
+    look = await fixture();
+    const inputNode = look.parsedOutline.nodes.find(item => item.identifier === 'dev.picomputeruse:id/fixture_input');
+    let scopeNode = inputNode?.parent;
+    while (scopeNode && scopeNode.children.length < 2) scopeNode = scopeNode.parent;
+    assert(scopeNode?.wireRef, 'Need a fixture container for scoped refresh');
+    const scoped = await client.command('look', {
+        rootRef: look.window.rootRef, baseLookId: look.lookId, scopeRef: scopeNode.wireRef,
+        readText: 'never', includeImage: false,
+    });
+    assert.equal(scoped.outline.ref, scopeNode.wireRef, 'Scoped outline root must preserve its wire ref');
+    assert(scoped.outline.children.length > 0, 'Scoped outline must contain the refreshed subtree');
+    const scopedFlatten = root => [root, ...(root.children ?? []).flatMap(scopedFlatten)];
+    const scopedInputNode = scopedFlatten(scoped.outline).find(item => item.identifier === 'dev.picomputeruse:id/fixture_input');
+    assert(scopedInputNode, 'Scoped outline must keep the input node');
+    assert.equal(scopedInputNode.ref, inputNode.wireRef, 'Known refs must survive scoped refresh');
+    const scopedBase = `Scope 验证 ${Date.now()}`;
+    const scopedAct = await client.command('act', {lookId: scoped.lookId, action: 'setText', target: {ref: scopedInputNode.ref}, params: {text: scopedBase}, policy: 'default'});
+    assert.equal(scopedAct.outcome, 'worked', JSON.stringify(scopedAct));
+    const afterScope = await fixture();
+    assert.equal(afterScope.parsedOutline.nodes.find(item => item.identifier === 'dev.picomputeruse:id/fixture_input').value, scopedBase);
+    console.log('PASS scoped look preserves refs and writes through the scoped observation');
+
+    look = await fixture();
+    const typed = await client.command('act', action(look, 'fixture_input', 'typeText', {text: ' appended'}));
+    assert.equal(typed.outcome, 'worked', JSON.stringify(typed));
+    const afterType = await fixture();
+    assert.equal(afterType.parsedOutline.nodes.find(item => item.identifier === 'dev.picomputeruse:id/fixture_input').value, scopedBase + ' appended');
+    look = await fixture();
+    const entered = await client.command('act', action(look, 'fixture_save', 'keypress', {keys: ['Enter']}));
+    assert.equal(entered.evidence?.delivered, true, JSON.stringify(entered));
+    const afterEnter = await fixture();
+    assert.equal(afterEnter.parsedOutline.nodes.find(item => item.identifier === 'dev.picomputeruse:id/fixture_result').value, `Saved: ${scopedBase} appended`);
+    console.log('PASS typeText appends and verifies; keypress Enter invokes a target action');
+
+    look = await fixture();
+    const dialogButton = look.parsedOutline.nodes.find(item => item.value === 'Open test dialog');
+    assert(dialogButton?.wireRef, 'Fixture dialog button must exist');
+    const opened = await client.command('act', {lookId: look.lookId, action: 'press', target: {ref: dialogButton.wireRef}, params: {}, policy: 'default'});
+    assert.equal(opened.evidence?.delivered, true, JSON.stringify(opened));
+    await delay(400);
+    const dialogRoots = await backend.listRoots({bundleId: 'dev.picomputeruse'});
+    const dialogRoot = dialogRoots.find(item => item.title === 'Test dialog') ?? dialogRoots.find(item => item.isFocused);
+    assert(dialogRoot, 'Opening the fixture dialog must produce a successor root');
+    const dialogLook = await backend.observe({target: {rootRef: dialogRoot.rootRef}, readText: 'never', includeImage: false});
+    assert(dialogLook.parsedOutline.nodes.some(item => item.value === 'No external side effects.'), 'Fixture dialog marker missing');
+    const back = await client.command('act', {
+        lookId: dialogLook.lookId, action: 'keypress',
+        target: {ref: dialogLook.parsedOutline.root.wireRef}, params: {keys: ['Back']}, policy: 'default',
+    });
+    assert.equal(back.evidence?.delivered, true, JSON.stringify(back));
+    await delay(400);
+    const restored = await fixture();
+    assert(restored.parsedOutline.nodes.some(item => item.value === 'Pi Computer Use test page'));
+    console.log('PASS keypress Back closes the dialog and preserves delivered evidence');
     console.log('Android native guard live checks passed.');
 } finally { await backend.shutdown(); }

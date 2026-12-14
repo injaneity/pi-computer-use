@@ -97,13 +97,13 @@ public final class ComputerUseService extends AccessibilityService {
             .put("pid", android.os.Process.myPid()).put("os", "android").put("sdk", Build.VERSION.SDK_INT)
             .put("arch", Build.SUPPORTED_ABIS[0]).put("sessionId", generation).put("accessibility", true)
             .put("screenRecording", true).put("preview", true)
-            .put("capabilities", new JSONArray(Arrays.asList("roots", "outline", "windowScreenshot", "readText", "waitFor", "setText", "press", "scroll", "drag")));
+            .put("capabilities", new JSONArray(Arrays.asList("roots", "outline", "scopeRefresh", "windowScreenshot", "readText", "waitFor", "setText", "typeText", "keypress", "press", "scroll", "drag")));
     }
 
     String rootRef(AccessibilityWindowInfo window, AccessibilityNodeInfo root) {
         if (windowGenerations.size() > 512) windowGenerations.clear();
-        String key = window.getId() + "|" + (root == null ? "" : UiSnapshot.string(root.getPackageName()))
-            + "|" + UiSnapshot.string(window.getTitle());
+        String owner = root == null ? "" : UiSnapshot.identity(root);
+        String key = window.getId() + "|" + (root == null ? "" : UiSnapshot.string(root.getPackageName())) + "|" + owner;
         long number = windowGenerations.computeIfAbsent(key, ignored -> nextWindow.incrementAndGet());
         return "android:" + generation + ":" + number + ":" + window.getId();
     }
@@ -156,31 +156,58 @@ public final class ComputerUseService extends AccessibilityService {
 
     private JSONObject look(JSONObject args, BridgeServer.Guard guard) throws Exception {
         String root = args.optString("rootRef", args.optString("windowRef"));
-        if (!args.optString("scopeRef").isEmpty()) throw new IllegalArgumentException("unsupported_operation: scoped refresh is not implemented in this preview");
-        UiSnapshot snapshot = snapshot(root);
+        String scopeRef = args.optString("scopeRef", "");
+        String baseLookId = args.optString("baseLookId", "");
+        Observation base = null;
+        String scopePath = null;
+        if (!scopeRef.isEmpty()) {
+            if (baseLookId.isEmpty()) throw new IllegalArgumentException("invalid_request: scopeRef requires baseLookId");
+            base = observations.get(baseLookId);
+            if (!base.snapshot.rootRef.equals(root)) throw new IllegalArgumentException("stale_state: base look does not own this root");
+            if (!base.snapshot.nodes.containsKey(scopeRef)) throw new IllegalArgumentException("stale_element: scope ref does not belong to the base look");
+            scopePath = base.snapshot.nodes.get(scopeRef).path;
+        }
+        UiSnapshot before = snapshot(root);
         JSONObject image = null;
         String imageError = null;
         if (args.optBoolean("includeImage", true)) {
-            try { image = capture(snapshot.windowId, Math.max(256, Math.min(2048, args.optInt("maxDimension", 1280))), guard); }
+            try { image = capture(before.windowId, Math.max(256, Math.min(2048, args.optInt("maxDimension", 1280))), guard); }
             catch (ScreenshotFailure error) { imageError = error.getMessage(); }
         }
         UiSnapshot after = snapshot(root);
-        if (!after.fingerprint.equals(snapshot.fingerprint) || after.rotation != snapshot.rotation || !after.bounds.equals(snapshot.bounds))
+        if (!after.fingerprint.equals(before.fingerprint) || after.rotation != before.rotation || !after.bounds.equals(before.bounds))
             throw new IllegalStateException("observation_changed: window changed during capture; observe again");
         guard.check();
-        int width = image == null ? snapshot.bounds.width() : image.getInt("width");
-        int height = image == null ? snapshot.bounds.height() : image.getInt("height");
+        int width = image == null ? after.bounds.width() : image.getInt("width");
+        int height = image == null ? after.bounds.height() : image.getInt("height");
         if (width <= 0 || height <= 0) throw new IllegalStateException("window_unavailable: empty window bounds");
-        Observation observation = new Observation(snapshot, width, height, image != null);
+        UiSnapshot observationSnapshot = after;
+        boolean truncated = after.truncated;
+        JSONObject outline;
+        if (scopePath != null) {
+            base.snapshot.resolveStable(window(root), scopeRef);
+            UiSnapshot.ScopedView view = after.scopedView(scopePath, scopeRef, base.snapshot);
+            Map<String, UiSnapshot.Node> combined = new LinkedHashMap<>(base.snapshot.nodes);
+            combined.putAll(view.nodes);
+            boolean[] scopedTruncated = new boolean[] {false};
+            outline = after.scopedOutline(scopePath, view.refsByPath,
+                (double)width / after.bounds.width(), (double)height / after.bounds.height(), scopedTruncated);
+            truncated = scopedTruncated[0];
+            observationSnapshot = after.withScopedNodes(combined, truncated);
+        } else {
+            outline = after.outline((double)width / after.bounds.width(), (double)height / after.bounds.height());
+        }
+        Observation observation = new Observation(observationSnapshot, width, height, image != null);
         String lookId = observations.put(observation);
-        JSONObject metadata = new JSONObject().put("displayId", snapshot.displayId).put("rotation", snapshot.rotation)
-            .put("sessionId", generation).put("truncated", snapshot.truncated);
+        JSONObject metadata = new JSONObject().put("displayId", after.displayId).put("rotation", after.rotation)
+            .put("sessionId", generation).put("truncated", truncated);
+        if (scopePath != null) metadata.put("scoped", true).put("scopeRef", scopeRef);
         if (imageError != null) metadata.put("captureError", imageError);
         JSONObject result = new JSONObject().put("lookId", lookId).put("capturedAt", System.currentTimeMillis() / 1000.0)
-            .put("window", new JSONObject().put("windowId", snapshot.windowId).put("rootRef", root)
-                .put("kind", "window").put("framePoints", UiSnapshot.rect(snapshot.bounds)).put("scaleFactor", 1)
+            .put("window", new JSONObject().put("windowId", after.windowId).put("rootRef", root)
+                .put("kind", "window").put("framePoints", UiSnapshot.rect(after.bounds)).put("scaleFactor", 1)
                 .put("isModal", false).put("role", "AXWindow").put("subrole", "").put("metadata", metadata))
-            .put("outline", snapshot.outline((double)width / snapshot.bounds.width(), (double)height / snapshot.bounds.height()))
+            .put("outline", outline)
             .put("timings", new JSONObject()).put("readText", new JSONObject().put("requested", args.optString("readText", "auto")).put("executed", false));
         if (image != null) result.put("image", image);
         return result;
@@ -246,12 +273,21 @@ public final class ComputerUseService extends AccessibilityService {
         if (base != null && !rootRef.equals(base.snapshot.rootRef)) throw new IllegalArgumentException("stale_state: root does not own this lookId");
         if (!scope.isEmpty() && (base == null || !base.snapshot.nodes.containsKey(scope))) throw new IllegalArgumentException("stale_element: unknown scope");
         String scopePath = scope.isEmpty() ? "" : base.snapshot.nodes.get(scope).path;
+        if (!scope.isEmpty()) base.snapshot.resolveStable(window(rootRef), scope);
         long until = SystemClock.elapsedRealtime() + Math.max(0, Math.min(25000, args.optInt("timeoutMs", 3000)));
         int nodeCount = 0;
+        UiSnapshot current = null;
+        long lastSequence = -1;
+        long lastScanAt = 0;
         do {
             guard.check();
-            UiSnapshot current = snapshot(rootRef);
-            if (!scope.isEmpty()) base.snapshot.resolve(window(rootRef), scope);
+            long sequence = eventSequence.get();
+            long now = SystemClock.elapsedRealtime();
+            if (current == null || sequence != lastSequence || now - lastScanAt >= 1000) {
+                current = snapshot(rootRef);
+                lastSequence = eventSequence.get();
+                lastScanAt = SystemClock.elapsedRealtime();
+            }
             nodeCount = current.nodes.size();
             boolean present = false;
             for (UiSnapshot.Node node : current.nodes.values()) {
