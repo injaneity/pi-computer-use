@@ -86,6 +86,7 @@
 		"test": "npm run typecheck && npm run test:android && npm run docs:check && npm run test:schema && npm run test:find-params && npm run test:output && npm run test:lifecycle && npm run test:runtime && npm run test:invariants && npm run test:platform && npm run test:linux && npm run test:linux-scripts && npm run test:signing && npm run test:macos-path && npm run test:macos-target && npm run test:macos-native && npm run test:act-outcomes",
 		"test:android": "tsx scripts/check-platform-identity.mjs && tsx scripts/check-platform-android.mjs && tsx scripts/check-android-backend.mjs && tsx scripts/check-android-bridge.mjs && node scripts/check-android-setup.mjs",
 		"test:android-live": "PI_CU_ANDROID_LIVE=1 tsx scripts/check-android-live.mjs && PI_CU_ANDROID_LIVE=1 tsx scripts/check-android-guards-live.mjs",
+		"test:android-cdp": "tsx scripts/check-android-cdp.mjs",
 		"build:android": "bash scripts/build-android.sh",
 		"build:native": "node scripts/build-native.mjs",
 		"build:windows": "node scripts/build-native.mjs --platform windows",

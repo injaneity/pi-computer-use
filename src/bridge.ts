@@ -2180,6 +2180,8 @@ function managedBrowserExecutableCandidates(browser: "helium" | "chrome"): strin
 				"/usr/bin/chromium",
 				"/usr/bin/chromium-browser",
 				"/snap/bin/chromium",
+				process.env.PREFIX && path.join(process.env.PREFIX, "bin", "chromium"),
+				process.env.PREFIX && path.join(process.env.PREFIX, "bin", "chromium-browser"),
 			];
 	}
 	let pathNames = browser === "helium" ? ["helium", "helium-browser"] : ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"];
@@ -2248,6 +2250,7 @@ async function performLaunchBrowser(params: LaunchBrowserParams, signal?: AbortS
 	disconnectCdp();
 	runtimeState.managedBrowser?.kill("SIGTERM");
 	const args = [
+		...(process.platform === "android" ? ["--headless=new", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage"] : []),
 		`--remote-debugging-port=${port}`,
 		`--user-data-dir=${profileDir}`,
 		"--no-first-run",

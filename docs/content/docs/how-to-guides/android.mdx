@@ -147,8 +147,9 @@ Refs belong to an observation; a ref from another observation is invalid.
 | Coordinate `click`, `drag` | Needs an image-bearing observation, unchanged geometry, and a touch path that no higher window covers. A tap that observably focuses an editable control reports `worked`; other gestures stay `unknown`. |
 | Batch | Up to 20 actions; stops on the first failed or uncertain result. No rollback. An unexecuted suffix keeps the result at `unknown`. |
 | `headless: true` | Android actions fail with `foreground_required`; no background-input guarantee. |
+| `launch_browser`, `navigate_browser`, `evaluate_browser` | Termux Chromium headless CDP with a temporary management profile; not the phone's Chrome app. |
 
-The preview does not implement OCR, arbitrary key events, arbitrary key chords, mouse movement, or browser CDP.
+The preview does not implement OCR, arbitrary key events, arbitrary key chords, or mouse movement.
 It does not activate another app or unlock the screen.
 Open the target app manually.
 Use `setText` for whole-field replacement or `typeText` to insert at the current cursor or selection.
@@ -165,6 +166,18 @@ This does not repeat input.
 A timeout or disconnect can leave an action outcome unknown.
 
 Observe again before deciding what to do; do not repeat the old action blindly.
+
+## Managed Chromium CDP on Termux
+
+Install the Termux Chromium package with `pkg install chromium`.
+On Android, `launch_browser` starts `chromium-browser` as a local headless child process with `--headless=new`, `--no-sandbox`, `--disable-gpu`, and `--disable-dev-shm-usage`.
+It uses a temporary profile directory and a loopback `--remote-debugging-port`.
+The existing `launch_browser`, `navigate_browser`, `evaluate_browser`, and `browser_page` states then work without ADB or the phone's Chrome app.
+
+`--no-sandbox` weakens Chromium renderer isolation on Termux; use this path only for trusted or controlled pages.
+The extension readiness gate still requires the Android companion service to be ready and the phone unlocked.
+This CDP path controls the Termux-managed Chromium only; it does not automate Chrome's Android UI or native apps.
+It does not persist login state because each launch uses a temporary profile.
 
 ## Stop and recovery
 
@@ -195,12 +208,19 @@ Fixture-only device checks, after manual pairing and opening the safe test page:
 npm run test:android-live
 ```
 
+Termux Chromium CDP checks, after installing `chromium` with the phone unlocked:
+
+```bash
+PI_CU_ANDROID_CDP=1 npm run test:android-cdp
+```
+
 The live scripts refuse other apps and verify the fixture marker before input.
 They use the real registered tool definitions and native connection, not a mocked Android backend.
 They are not a test of a reloaded Pi session or of every Android app.
 
 The current successful device run covers discovery, outline queries, screenshot, text replacement, text append, Save, and postcondition checks.
 It also covers stale-write rejection, historical text reads, long text paging, Backspace deletion, cursor movement in both axes, line boundaries, word movement and deletion, Shift selection, cursor insertion and selection replacement, chord aliases, SelectAll/Cut/Paste round-trip, horizontal scrolling, batch stop on an uncertain step, cancelled queued input, coordinate bounds, a physical tap whose focus change was verified afterward, scoped refresh with ref reuse, Enter through a target action, Back closing a dialog, and a click plus focused `typeText` batch.
+Termux Chromium CDP checks cover headless launch, evaluation, and navigation on a local HTTP fixture.
 Rotation was checked in landscape and restored to portrait with the accessibility settings unchanged.
 With the keyboard open, taps in the keyboard area, the status bar, the gesture bar, and a floating system window were rejected; a tap above the keyboard was delivered.
 Pause, revoke, and service restart were checked in preview.3.
