@@ -52,13 +52,13 @@ $HOME/.android/debug.keystore
 The build writes:
 
 ```text
-tmp/android-build/PiComputerUse-0.1.0-preview.19.apk
+tmp/android-build/PiComputerUse-0.1.0-preview.20.apk
 ```
 
 On Termux, the build also copies the APK to this directory when shared storage is available:
 
 ```text
-~/storage/shared/APK-BUILD/PiComputerUse-0.1.0-preview.19.apk
+~/storage/shared/APK-BUILD/PiComputerUse-0.1.0-preview.20.apk
 ```
 
 Install the APK with the Android package installer.
@@ -140,7 +140,7 @@ Refs belong to an observation; a ref from another observation is invalid.
 | `read_text` | Paged text from the owning immutable native observation, including stored full node text. |
 | `wait_for` | Text, role, value, or scoped condition in the selected window; uses accessibility events with a one-second fallback scan. |
 | `setText` | Semantic replacement in an editable, non-password node; checks the resulting value. |
-| `typeText` | Appends text to a ref target or the focused editable node; checks the resulting value. |
+| `typeText` | Inserts text at the reported selection, replacing selected text, or appends when selection is unavailable; checks the resulting value and restores the cursor. |
 | `keypress` | Single `Back`/`Escape`, `Enter`/`Return`, `Backspace`, `Delete`, `Left`, `Right`, `Up`, `Down`, `ShiftLeft`, `ShiftRight`, `ShiftUp`, `ShiftDown`, `SelectAll`, `Copy`, `Cut`, `Paste`, `Home`, or `Recents` key. Modifier pairs `Ctrl`/`Cmd` plus `A`, `C`, `X`, or `V` map to SelectAll, Copy, Cut, and Paste. Backspace, Delete, cursor keys, Shift selection, SelectAll, Cut, and Paste verify the resulting text or selection. Copy reports `unknown` without reading the clipboard. Enter uses IME Enter or click; reports `unknown` without a postcondition. |
 | `press`, semantic `click` | Accessibility action; reports `unknown` without a verified application result. |
 | `scroll` | One native vertical or horizontal scroll action on a scrollable ref, not an exact pixel distance. |
@@ -151,8 +151,8 @@ Refs belong to an observation; a ref from another observation is invalid.
 The preview does not implement OCR, arbitrary key events, arbitrary key chords, mouse movement, or browser CDP.
 It does not activate another app or unlock the screen.
 Open the target app manually.
-Use `setText` for replacement or `typeText` to append text to supported editable nodes.
-`typeText` appends at the end of the current field text; use `setText` when an exact replacement is needed.
+Use `setText` for whole-field replacement or `typeText` to insert at the current cursor or selection.
+`typeText` falls back to the end of the field when selection is unavailable; use `setText` when an exact replacement is needed.
 Without a ref, `typeText` and `keypress` use the focused control and need an image-bearing observation.
 A click and focused `typeText` can run in one transaction when the tap observably establishes editable focus.
 Use `drag.path` for a touch swipe; do not assume desktop wheel semantics.
@@ -200,7 +200,7 @@ They use the real registered tool definitions and native connection, not a mocke
 They are not a test of a reloaded Pi session or of every Android app.
 
 The current successful device run covers discovery, outline queries, screenshot, text replacement, text append, Save, and postcondition checks.
-It also covers stale-write rejection, historical text reads, long text paging, Backspace deletion, cursor movement in both axes, Shift selection, chord aliases, SelectAll/Cut/Paste round-trip, horizontal scrolling, batch stop on an uncertain step, cancelled queued input, coordinate bounds, a physical tap whose focus change was verified afterward, scoped refresh with ref reuse, Enter through a target action, Back closing a dialog, and a click plus focused `typeText` batch.
+It also covers stale-write rejection, historical text reads, long text paging, Backspace deletion, cursor movement in both axes, Shift selection, cursor insertion and selection replacement, chord aliases, SelectAll/Cut/Paste round-trip, horizontal scrolling, batch stop on an uncertain step, cancelled queued input, coordinate bounds, a physical tap whose focus change was verified afterward, scoped refresh with ref reuse, Enter through a target action, Back closing a dialog, and a click plus focused `typeText` batch.
 Rotation was checked in landscape and restored to portrait with the accessibility settings unchanged.
 With the keyboard open, taps in the keyboard area, the status bar, the gesture bar, and a floating system window were rejected; a tap above the keyboard was delivered.
 Pause, revoke, and service restart were checked in preview.3.
@@ -215,7 +215,7 @@ Spacing uses density-independent units, and the page follows the system dark the
 The safe test page uses the same styling and keeps its test contract: the title `Pi Computer Use test page`,
 the element ids `fixture_input`, `fixture_save`, and `fixture_result`, and the row labels `Test row 1` to `Test row 25`.
 
-A `uiautomator dump` check on preview.19 measured the last button bottom at 2239 px.
+A `uiautomator dump` check on preview.20 measured the last button bottom at 2239 px.
 The navigation bar starts at 2346 px on that 2400 px screen.
 The setup activity stays excluded from discoverable roots while it is visible.
 Screenshots of the setup page are blocked by `FLAG_SECURE`, so that page was checked by layout bounds and a dark-mode smoke test, not by a picture.

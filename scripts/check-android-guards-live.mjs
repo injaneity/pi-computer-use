@@ -125,6 +125,26 @@ try {
     console.log('PASS typeText appends and verifies; keypress Enter invokes a target action');
 
     look = await fixture();
+    assert.equal((await client.command('act', action(look, 'fixture_input', 'setText', {text: 'abcd'}))).outcome, 'worked');
+    look = await fixture();
+    assert.equal((await client.command('act', action(look, 'fixture_input', 'keypress', {keys: ['Left']}))).outcome, 'worked');
+    look = await fixture();
+    assert.equal((await client.command('act', action(look, 'fixture_input', 'keypress', {keys: ['Left']}))).outcome, 'worked');
+    look = await fixture();
+    assert.equal((await client.command('act', action(look, 'fixture_input', 'typeText', {text: 'XY'}))).outcome, 'worked');
+    const afterInsert = await fixture();
+    assert.equal(afterInsert.parsedOutline.nodes.find(item => item.identifier === 'dev.picomputeruse:id/fixture_input').value, 'abXYcd');
+    look = await fixture();
+    assert.equal((await client.command('act', action(look, 'fixture_input', 'setText', {text: 'abcd'}))).outcome, 'worked');
+    look = await fixture();
+    assert.equal((await client.command('act', action(look, 'fixture_input', 'keypress', {keys: ['ShiftLeft']}))).outcome, 'worked');
+    look = await fixture();
+    assert.equal((await client.command('act', action(look, 'fixture_input', 'typeText', {text: 'Z'}))).outcome, 'worked');
+    const afterReplace = await fixture();
+    assert.equal(afterReplace.parsedOutline.nodes.find(item => item.identifier === 'dev.picomputeruse:id/fixture_input').value, 'abcZ');
+    console.log('PASS typeText inserts at cursor and replaces the selected range');
+
+    look = await fixture();
     const dialogButton = look.parsedOutline.nodes.find(item => item.value === 'Open test dialog');
     assert(dialogButton?.wireRef, 'Fixture dialog button must exist');
     const opened = await client.command('act', {lookId: look.lookId, action: 'press', target: {ref: dialogButton.wireRef}, params: {}, policy: 'default'});

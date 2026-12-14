@@ -204,24 +204,30 @@ final class AndroidActions {
         if (!UiSnapshot.has(node, AccessibilityNodeInfo.ACTION_SET_TEXT))
             throw new IllegalArgumentException("unsupported_operation: target does not advertise set text");
         String existing = UiSnapshot.valueText(node);
-        String next = existing + added;
+        int start = node.getTextSelectionStart(), end = node.getTextSelectionEnd();
+        if (start < 0 || end < 0 || start > existing.length() || end > existing.length()) {
+            start = existing.length(); end = existing.length();
+        }
+        if (end < start) { int swap = start; start = end; end = swap; }
+        String next = existing.substring(0, start) + added + existing.substring(end);
+        int cursor = start + added.length();
         Bundle arguments = new Bundle();
         arguments.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, next);
         guard.check();
         boolean delivered = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments);
         if (!delivered) return result("unknown", false, "Accessibility action returned false; side effects are not ruled out.");
         Thread.sleep(150); guard.check();
-        String actual;
-        if (ref != null) {
-            AccessibilityNodeInfo after = observation.snapshot.resolve(service.window(before.rootRef), ref);
-            actual = UiSnapshot.valueText(after);
-        } else {
-            AccessibilityNodeInfo after = focusedNode(service.window(before.rootRef), true);
-            actual = after == null ? null : UiSnapshot.valueText(after);
+        AccessibilityNodeInfo after = ref != null
+            ? observation.snapshot.resolve(service.window(before.rootRef), ref) : focusedNode(service.window(before.rootRef), true);
+        boolean matched = after != null && next.equals(UiSnapshot.valueText(after));
+        if (matched && UiSnapshot.has(after, AccessibilityNodeInfo.ACTION_SET_SELECTION)) {
+            Bundle selection = new Bundle();
+            selection.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, cursor);
+            selection.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, cursor);
+            after.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, selection);
         }
-        boolean matched = next.equals(actual);
         return result(matched ? "worked" : "unknown", true,
-            matched ? "Compared the target's text after appending at the end." : "Inserted text could not be verified against the target.");
+            matched ? "Compared the target's text after inserting at the reported selection." : "Inserted text could not be verified against the target.");
     }
 
     private static String[] keyStrings(JSONArray keys) {

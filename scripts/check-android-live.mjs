@@ -102,11 +102,18 @@ try {
     console.log('PASS public act_ui typeText append + verified value postcondition');
 
     await fixture();
+    const cleared = await call('act_ui', {
+        stateId: stateId(typed),
+        actions: [{ action: 'setText', ref: node(typed, 'fixture_input').ref, text: '' }],
+    });
+    assert.equal(cleared.details.status, 'ok', JSON.stringify(cleared.details));
+    assert.equal(cleared.details.execution.outcome, 'worked', JSON.stringify(cleared.details.execution));
+    assert.equal(node(cleared, 'fixture_input').value, '');
     const visual = await call('observe_ui', { root: root.windowRef, mode: 'visual' });
     const clickInput = node(visual, 'fixture_input');
     const clickX = Math.round(clickInput.rect.x + clickInput.rect.w / 2);
     const clickY = Math.round(clickInput.rect.y + clickInput.rect.h / 2);
-    const focusText = ' 点击输入';
+    const focusText = '点击输入';
     const focusedValue = clickInput.value + focusText;
     const focused = await call('act_ui', {
         stateId: stateId(visual),
