@@ -13,8 +13,9 @@ import org.json.JSONObject;
 public final class UiSnapshot {
     public static final int MAX_NODES = 2000;
     private static final int MAX_DEPTH = 40;
+    private static final int MAX_READ_TEXT_CHARS = 256 * 1024;
     public static final class Node {
-        final String path, identity, text, description, role;
+        final String path, identity, text, description, role, fullText, fullDescription;
         final Rect bounds;
         final boolean password, editable, checked, truncated;
         final int textHash, textLength, descriptionHash, descriptionLength;
@@ -25,14 +26,19 @@ public final class UiSnapshot {
             this.bounds = new Rect(); node.getBoundsInScreen(bounds);
             this.role = role(node);
             this.truncated = json.optBoolean("truncated");
-            String fullText = this.password ? "" : string(node.getText());
-            String fullDescription = this.password ? "" : string(node.getContentDescription());
-            this.textHash = fullText.hashCode(); this.textLength = fullText.length();
-            this.descriptionHash = fullDescription.hashCode(); this.descriptionLength = fullDescription.length();
+            String liveText = this.password ? "" : string(node.getText());
+            String liveDescription = this.password ? "" : string(node.getContentDescription());
+            this.fullText = liveText.length() > this.text.length()
+                ? liveText.substring(0, Math.min(liveText.length(), MAX_READ_TEXT_CHARS)) : this.text;
+            this.fullDescription = liveDescription.length() > this.description.length()
+                ? liveDescription.substring(0, Math.min(liveDescription.length(), MAX_READ_TEXT_CHARS)) : this.description;
+            this.textHash = liveText.hashCode(); this.textLength = liveText.length();
+            this.descriptionHash = liveDescription.hashCode(); this.descriptionLength = liveDescription.length();
         }
         Node(Node source) {
             this.path = source.path; this.identity = source.identity; this.text = source.text;
             this.description = source.description; this.role = source.role;
+            this.fullText = source.fullText; this.fullDescription = source.fullDescription;
             this.bounds = new Rect(source.bounds); this.password = source.password;
             this.editable = source.editable; this.checked = source.checked; this.truncated = source.truncated;
             this.textHash = source.textHash; this.textLength = source.textLength;

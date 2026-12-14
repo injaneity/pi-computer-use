@@ -138,8 +138,18 @@ final class AndroidActions {
             case "press": case "click": nativeAction = AccessibilityNodeInfo.ACTION_CLICK; break;
             case "scroll":
                 double x = params.optDouble("scrollX", 0), y = params.optDouble("scrollY", 0);
-                if (x != 0 || y == 0 || !Double.isFinite(y)) throw new IllegalArgumentException("unsupported_operation: initial semantic scroll supports vertical direction only");
-                nativeAction = y > 0 ? AccessibilityNodeInfo.ACTION_SCROLL_FORWARD : AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD;
+                if (!Double.isFinite(x) || !Double.isFinite(y) || (x == 0 && y == 0))
+                    throw new IllegalArgumentException("unsupported_operation: semantic scroll needs scrollX or scrollY");
+                boolean horizontal = x != 0 && (y == 0 || Math.abs(x) > Math.abs(y));
+                double delta = horizontal ? x : y;
+                if (!horizontal) {
+                    nativeAction = delta > 0 ? AccessibilityNodeInfo.ACTION_SCROLL_FORWARD : AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD;
+                } else {
+                    int preferred = delta > 0 ? AccessibilityNodeInfo.ACTION_SCROLL_FORWARD : AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD;
+                    int directional = delta > 0 ? AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_RIGHT.getId()
+                        : AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_LEFT.getId();
+                    nativeAction = UiSnapshot.has(node, preferred) ? preferred : directional;
+                }
                 break;
             default: throw new IllegalArgumentException("unsupported_operation: " + name);
         }
@@ -266,8 +276,6 @@ final class AndroidActions {
                 throw new IllegalStateException("target_occluded: another window overlaps the touch path");
         }
         boolean tap = !action.getString("action").equals("drag") && points.length() == 1;
-        AccessibilityNodeInfo beforeFocus = tap ? focusedNode(window, true) : null;
-        String beforeFocusId = beforeFocus == null ? null : UiSnapshot.identity(beforeFocus);
         GestureDescription gesture = new GestureDescription.Builder().setDisplayId(before.displayId)
             .addStroke(new GestureDescription.StrokeDescription(path, 0, TouchGeometry.strokeDurationMs(screenPoints))).build();
         CompletableFuture<Boolean> completion = new CompletableFuture<>();
@@ -296,7 +304,7 @@ final class AndroidActions {
                     float tx = screenPoints[0][0], ty = screenPoints[0][1];
                     boolean inside = tx >= bounds.left - 2 && tx <= bounds.right + 2
                         && ty >= bounds.top - 2 && ty <= bounds.bottom + 2;
-                    if (inside && !UiSnapshot.identity(afterFocus).equals(beforeFocusId)) {
+                    if (inside) {
                         JSONObject verified = result("worked", true, "Tap verified editable focus at the touch point.");
                         verified.getJSONObject("performed").put("delivery", "hid").put("grounding", "coordinates");
                         return verified;

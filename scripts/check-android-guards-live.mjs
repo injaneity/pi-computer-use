@@ -144,5 +144,25 @@ try {
     const restored = await fixture();
     assert(restored.parsedOutline.nodes.some(item => item.value === 'Pi Computer Use test page'));
     console.log('PASS keypress Back closes the dialog and preserves delivered evidence');
+
+    look = await fixture();
+    const longValue = 'L'.repeat(5000);
+    const setLong = await client.command('act', action(look, 'fixture_input', 'setText', {text: longValue}));
+    assert.equal(setLong.outcome, 'worked', JSON.stringify(setLong));
+    look = await fixture();
+    const longInput = look.parsedOutline.nodes.find(item => item.identifier === 'dev.picomputeruse:id/fixture_input');
+    assert(longInput?.wireRef, 'Long input node must exist');
+    const firstPage = await client.command('readText', {lookId: look.lookId, elementRef: longInput.wireRef, offset: 0, limit: 2000});
+    assert.equal(firstPage.totalChars, 5000);
+    assert.equal(firstPage.text.length, 2000);
+    assert.equal(firstPage.hasMore, true);
+    const secondPage = await client.command('readText', {lookId: look.lookId, elementRef: longInput.wireRef, offset: 2000, limit: 2000});
+    assert.equal(secondPage.text, 'L'.repeat(2000));
+    assert.equal(secondPage.hasMore, true);
+    const thirdPage = await client.command('readText', {lookId: look.lookId, elementRef: longInput.wireRef, offset: 4000, limit: 2000});
+    assert.equal(thirdPage.text, 'L'.repeat(1000));
+    assert.equal(thirdPage.totalChars, 5000);
+    assert.equal(thirdPage.hasMore, false);
+    console.log('PASS long text read pages full node text');
     console.log('Android native guard live checks passed.');
 } finally { await backend.shutdown(); }

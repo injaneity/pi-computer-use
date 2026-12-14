@@ -214,9 +214,21 @@ public final class ComputerUseService extends AccessibilityService {
     }
 
     private static final class ScreenshotFailure extends Exception {
-        ScreenshotFailure(int code) { super("screenshot_unavailable:" + code); }
+        final int code;
+        ScreenshotFailure(int code) { super("screenshot_unavailable:" + code); this.code = code; }
+        boolean retryable() { return code == ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT; }
     }
     private JSONObject capture(int windowId, int maxDimension, BridgeServer.Guard guard) throws Exception {
+        for (int attempt = 0; ; attempt++) {
+            try { return captureOnce(windowId, maxDimension, guard); }
+            catch (ScreenshotFailure error) {
+                if (!error.retryable() || attempt >= 2) throw error;
+                Thread.sleep(400);
+                guard.check();
+            }
+        }
+    }
+    private JSONObject captureOnce(int windowId, int maxDimension, BridgeServer.Guard guard) throws Exception {
         CompletableFuture<ScreenshotResult> future = new CompletableFuture<>();
         takeScreenshotOfWindow(windowId, getMainExecutor(), new TakeScreenshotCallback() {
             @Override public void onSuccess(ScreenshotResult result) { if (!future.complete(result)) result.getHardwareBuffer().close(); }
@@ -257,9 +269,9 @@ public final class ComputerUseService extends AccessibilityService {
         Observation observation = observation(args.getString("lookId"), false);
         UiSnapshot.Node node = observation.snapshot.nodes.get(args.getString("elementRef"));
         if (node == null) throw new IllegalArgumentException("stale_element: ref does not belong to the observation");
-        String text = node.text.isEmpty() ? node.description : node.text;
+        String text = node.text.isEmpty() ? node.fullDescription : node.fullText;
         int offset = Math.max(0, Math.min(text.length(), args.optInt("offset", 0)));
-        int limit = Math.max(1, Math.min(8000, args.optInt("limit", 4000)));
+        int limit = Math.max(1, Math.min(16000, args.optInt("limit", 4000)));
         int end = Math.min(text.length(), offset + limit);
         return new JSONObject().put("text", text.substring(offset, end)).put("offset", offset).put("limit", limit)
             .put("totalChars", text.length()).put("hasMore", end < text.length());
