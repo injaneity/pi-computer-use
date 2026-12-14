@@ -57,6 +57,8 @@ public final class CoreTest {
         check("SHIFT_RIGHT".equals(Keys.normalize("shift+right")), "shift right key");
         check("UP".equals(Keys.normalize("ArrowUp")), "up key");
         check("SHIFT_DOWN".equals(Keys.normalize("shift+down")), "shift down key");
+        check("LINE_START".equals(Keys.normalize("LineStart")), "line start key");
+        check("SHIFT_LINE_END".equals(Keys.normalize("shift+line_end")), "shift line end key");
         check("SELECT_ALL".equals(Keys.normalizeKeys(new String[]{"Ctrl", "A"})), "ctrl+a chord");
         check("PASTE".equals(Keys.normalizeKeys(new String[]{"Cmd", "v"})), "cmd+v chord");
         check(Keys.normalizeKeys(new String[]{"Alt", "A"}) == null, "unsupported chord rejected");
@@ -81,6 +83,12 @@ public final class CoreTest {
         check(shiftRight.start == 3 && shiftRight.end == 4, "shift right selects one char");
         TextCursor.Selection shiftUp = TextCursor.move(lines, 7, 7, "SHIFT_UP");
         check(shiftUp.start == 3 && shiftUp.end == 7, "shift up extends selection");
+        TextCursor.Selection lineStart = TextCursor.move(lines, 5, 5, "LINE_START");
+        check(lineStart.start == 4 && lineStart.end == 4, "line start");
+        TextCursor.Selection lineEnd = TextCursor.move(lines, 5, 5, "LINE_END");
+        check(lineEnd.start == 7 && lineEnd.end == 7, "line end");
+        TextCursor.Selection shiftLine = TextCursor.move(lines, 5, 5, "SHIFT_LINE_END");
+        check(shiftLine.start == 5 && shiftLine.end == 7, "shift line end selects to line end");
         System.out.println("Android core checks passed (auth, expiry, eviction, stale writes, generations).");
     }
 }

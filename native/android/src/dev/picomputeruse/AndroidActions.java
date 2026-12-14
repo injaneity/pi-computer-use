@@ -298,7 +298,8 @@ final class AndroidActions {
         }
         if (end < start) { int swap = start; start = end; end = swap; }
         if ("LEFT".equals(key) || "RIGHT".equals(key) || "SHIFT_LEFT".equals(key) || "SHIFT_RIGHT".equals(key)
-            || "UP".equals(key) || "DOWN".equals(key) || "SHIFT_UP".equals(key) || "SHIFT_DOWN".equals(key)) {
+            || "UP".equals(key) || "DOWN".equals(key) || "SHIFT_UP".equals(key) || "SHIFT_DOWN".equals(key)
+            || "LINE_START".equals(key) || "LINE_END".equals(key) || "SHIFT_LINE_START".equals(key) || "SHIFT_LINE_END".equals(key)) {
             if (!UiSnapshot.has(node, AccessibilityNodeInfo.ACTION_SET_SELECTION))
                 throw new IllegalArgumentException("unsupported_operation: target does not advertise selection");
             TextCursor.Selection wanted = TextCursor.move(existing, node.getTextSelectionStart(), node.getTextSelectionEnd(), key);

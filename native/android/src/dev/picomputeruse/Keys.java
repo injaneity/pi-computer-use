@@ -54,6 +54,18 @@ public final class Keys {
             case "shiftdown":
             case "shift+down":
                 return "SHIFT_DOWN";
+            case "linestart":
+            case "line_start":
+                return "LINE_START";
+            case "lineend":
+            case "line_end":
+                return "LINE_END";
+            case "shiftlinestart":
+            case "shift+line_start":
+                return "SHIFT_LINE_START";
+            case "shiftlineend":
+            case "shift+line_end":
+                return "SHIFT_LINE_END";
             case "home":
                 return "HOME";
             case "recents":
@@ -81,6 +93,7 @@ public final class Keys {
         return "BACKSPACE".equals(key) || "DELETE".equals(key) || "SELECT_ALL".equals(key)
             || "COPY".equals(key) || "CUT".equals(key) || "PASTE".equals(key)
             || "LEFT".equals(key) || "RIGHT".equals(key) || "SHIFT_LEFT".equals(key) || "SHIFT_RIGHT".equals(key)
-            || "UP".equals(key) || "DOWN".equals(key) || "SHIFT_UP".equals(key) || "SHIFT_DOWN".equals(key);
+            || "UP".equals(key) || "DOWN".equals(key) || "SHIFT_UP".equals(key) || "SHIFT_DOWN".equals(key)
+            || "LINE_START".equals(key) || "LINE_END".equals(key) || "SHIFT_LINE_START".equals(key) || "SHIFT_LINE_END".equals(key);
     }
 }

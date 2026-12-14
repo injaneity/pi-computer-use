@@ -237,6 +237,22 @@ try {
     console.log('PASS Up/Down cursor movement and ShiftUp selection');
 
     look = await fixture();
+    assert.equal((await client.command('act', action(look, 'fixture_input', 'setText', {text: 'abcde'}))).outcome, 'worked');
+    look = await fixture();
+    assert.equal((await client.command('act', action(look, 'fixture_input', 'keypress', {keys: ['Left']}))).outcome, 'worked');
+    look = await fixture();
+    assert.equal((await client.command('act', action(look, 'fixture_input', 'keypress', {keys: ['LineStart']}))).outcome, 'worked');
+    look = await fixture();
+    assert.equal((await client.command('act', action(look, 'fixture_input', 'keypress', {keys: ['LineEnd']}))).outcome, 'worked');
+    look = await fixture();
+    assert.equal((await client.command('act', action(look, 'fixture_input', 'keypress', {keys: ['ShiftLineStart']}))).outcome, 'worked');
+    look = await fixture();
+    assert.equal((await client.command('act', action(look, 'fixture_input', 'keypress', {keys: ['Cut']}))).outcome, 'worked');
+    const afterLine = await fixture();
+    assert.equal(afterLine.parsedOutline.nodes.find(item => item.identifier === 'dev.picomputeruse:id/fixture_input').value, '');
+    console.log('PASS LineStart/LineEnd and ShiftLineStart selection');
+
+    look = await fixture();
     const clipValue = 'clip 123';
     const setClip = await client.command('act', action(look, 'fixture_input', 'setText', {text: clipValue}));
     assert.equal(setClip.outcome, 'worked', JSON.stringify(setClip));

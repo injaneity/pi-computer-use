@@ -20,7 +20,7 @@ public final class TextCursor {
             return new Selection(Math.min(start, focus), Math.max(start, focus));
         }
         if (start != end) {
-            int position = ("LEFT".equals(operation) || "UP".equals(operation)) ? start : end;
+            int position = ("LEFT".equals(operation) || "UP".equals(operation) || "LINE_START".equals(operation)) ? start : end;
             return new Selection(position, position);
         }
         int position = moveFocus(text, start, operation);
@@ -32,7 +32,17 @@ public final class TextCursor {
         if ("RIGHT".equals(operation)) return Math.min(text.length(), position + 1);
         if ("UP".equals(operation)) return moveLine(text, position, -1);
         if ("DOWN".equals(operation)) return moveLine(text, position, 1);
+        if ("LINE_START".equals(operation)) return moveLineBoundary(text, position, false);
+        if ("LINE_END".equals(operation)) return moveLineBoundary(text, position, true);
         throw new IllegalArgumentException("Unsupported cursor key: " + operation);
+    }
+
+    private static int moveLineBoundary(String text, int position, boolean end) {
+        if (end) {
+            int newline = text.indexOf('\n', position);
+            return newline < 0 ? text.length() : newline;
+        }
+        return position <= 0 ? 0 : text.lastIndexOf('\n', position - 1) + 1;
     }
 
     private static int moveLine(String text, int position, int direction) {
