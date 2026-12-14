@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createAndroidBackend, parseAndroidRoots } from '../src/platform/android/backend.ts';
+import { parseTesseractTsv } from '../src/platform/android/ocr.ts';
 import { REQUIRED_PLATFORM_INVARIANTS } from '../src/platform/architecture.ts';
 
 const root = (pkg, id, focused) => ({kind: 'window', rootRef: `android:session:${id}`, windowId: id, bundleId: pkg, appName: pkg,
@@ -94,4 +95,14 @@ assert.equal(longWait.timeoutMs, 25000, 'Clamped wait must report the applied bo
 assert.equal(waitArgs.at(-1).args.timeoutMs, 25000, 'Clamped wait must not request more than the native loop allows');
 assert.equal((await waiting.waitFor({rootRef:'android:session:1',gone:false,timeoutMs:1500})).timeoutMs, 1500);
 assert.equal(waitArgs.at(-1).args.timeoutMs, 1500, 'A short wait keeps the requested bound');
+const ocrBoxes = parseTesseractTsv([
+    'level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext',
+    '5\t1\t1\t1\t1\t1\t10\t20\t30\t10\t90\t安全',
+    '5\t1\t1\t1\t1\t2\t40\t20\t20\t10\t80\t实验',
+    '5\t1\t1\t1\t2\t1\t10\t40\t30\t12\t20\tnoise',
+].join('\n'));
+assert.equal(ocrBoxes.length, 1, 'Low-confidence OCR rows are dropped');
+assert.equal(ocrBoxes[0].text, '安全实验', 'CJK OCR words join without inserted spaces');
+assert.deepEqual(ocrBoxes[0].rect, {x:10, y:20, w:50, h:10});
+assert.equal(Math.round(ocrBoxes[0].confidence * 100), 85);
 console.log('Android backend contract checks passed.');

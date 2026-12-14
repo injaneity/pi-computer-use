@@ -35,6 +35,24 @@ try {
     await rejectCode(client.command('act',{lookId:look.lookId,action:'click',target:{x:1,y:1},params:{},policy:'default'}), 'image_required');
     console.log('PASS native ref ownership, headless/unsupported input, image-required guards');
 
+    if (backend.capabilities?.ocr) {
+        const horizontal = look.parsedOutline.nodes.find(item => item.identifier === 'dev.picomputeruse:id/fixture_horizontal');
+        if (horizontal?.wireRef) {
+            await client.command('act', {lookId: look.lookId, action: 'scroll', target: {ref: horizontal.wireRef}, params: {scrollX: -1000, scrollY: 0}, policy: 'default'}).catch(() => undefined);
+        }
+        const ocrLook = await backend.observe({target:{rootRef:look.window.rootRef},readText:'always',includeImage:true});
+        assert(ocrLook.image, 'OCR requires a captured image');
+        assert.equal(ocrLook.readText?.executed, true, 'OCR execution flag must be set');
+        const marker = ocrLook.parsedOutline.nodes.find(item => item.pictureOnly && /OCR CANVAS MARKER/i.test(item.title));
+        assert(marker && marker.rect && marker.rect.w > 0 && marker.rect.h > 0, 'OCR must discover the canvas-only marker');
+        const duplicate = ocrLook.parsedOutline.nodes.find(item => item.pictureOnly && /Pi Computer Use test page/i.test(item.title));
+        assert(!duplicate, 'OCR must not duplicate AX labels');
+        console.log('PASS OCR discovers canvas-only text and skips AX duplicates');
+    } else {
+        console.log('SKIP OCR live check (tesseract not available)');
+    }
+    look = await fixture();
+
     const value = `Batch 验证 ${Date.now()}`;
     const result = await client.command('actBatch',{actions:[
         action(look,'fixture_input','setText',{text:value}),

@@ -2,6 +2,8 @@ package dev.picomputeruse;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.graphics.Canvas;
+import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.os.Bundle;
 import android.text.InputType;
@@ -93,6 +95,18 @@ public final class FixtureActivity extends Activity {
         horizontal.setHorizontalScrollBarEnabled(false);
         LinearLayout strip = new LinearLayout(this);
         strip.setOrientation(LinearLayout.HORIZONTAL);
+        View ocrMarker = new View(this) {
+            @Override protected void onDraw(Canvas canvas) {
+                super.onDraw(canvas);
+                Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                paint.setColor(Ui.color(getContext(), R.color.text_primary));
+                paint.setTextSize(Ui.dp(getContext(), 13));
+                paint.setTypeface(Typeface.DEFAULT_BOLD);
+                canvas.drawText("OCR CANVAS MARKER", Ui.dp(getContext(), 10), Ui.dp(getContext(), 28), paint);
+            }
+        };
+        ocrMarker.setId(R.id.fixture_ocr_marker);
+        strip.addView(ocrMarker, new LinearLayout.LayoutParams(Ui.dp(this, 160), Ui.dp(this, 44)));
         for (int index = 1; index <= 10; index++) {
             TextView chip = Ui.text(this, getString(R.string.fixture_horizontal_item, index), 15, R.color.text_primary, false);
             chip.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));

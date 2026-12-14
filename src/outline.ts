@@ -16,6 +16,12 @@ export interface OutlineScrollExtent {
 	total: number;
 }
 
+export interface OutlineOcrBox {
+	text: string;
+	confidence: number;
+	rect: OutlineRect;
+}
+
 export interface OutlineNode {
 	ref: string;
 	wireRef?: string;
@@ -584,6 +590,54 @@ export function restoreOutline(serialized: SerializedOutline): Outline {
 	};
 	const root = restoreNode(serialized.root);
 	return { lookId: serialized.lookId, root, nodes, refToWireRef, wireRefToRef };
+}
+
+export function attachOutlineOCR(outline: Outline, boxes: OutlineOcrBox[]): number {
+	const normalize = (value: string) => value.trim().toLowerCase().replace(/\s+/g, " ");
+	const overlaps = (a?: OutlineRect, b?: OutlineRect): boolean => {
+		if (!a || !b) return false;
+		return a.x <= b.x + b.w && a.x + a.w >= b.x && a.y <= b.y + b.h && a.y + a.h >= b.y;
+	};
+	const deepestParent = (node: OutlineNode, x: number, y: number): OutlineNode | undefined => {
+		if (node.pictureOnly) return undefined;
+		if (!node.rect || x < node.rect.x || y < node.rect.y || x > node.rect.x + node.rect.w || y > node.rect.y + node.rect.h) return undefined;
+		for (let index = node.children.length - 1; index >= 0; index -= 1) {
+			const found = deepestParent(node.children[index], x, y);
+			if (found) return found;
+		}
+		return node;
+	};
+	let nextNumber = 0;
+	for (const node of outline.nodes) nextNumber = Math.max(nextNumber, outlineRefNumber(node.ref));
+	nextNumber += 1;
+	let added = 0;
+	for (const box of boxes) {
+		const text = box.text.trim();
+		const normalized = normalize(text);
+		if (!normalized) continue;
+		const duplicate = outline.nodes.some(node => {
+			if (node.pictureOnly || !overlaps(node.rect, box.rect)) return false;
+			return [node.title, node.description, node.value, ...node.text.map(item => item.string)]
+				.some(label => normalize(label) === normalized);
+		});
+		if (duplicate) continue;
+		const centerX = box.rect.x + box.rect.w / 2;
+		const centerY = box.rect.y + box.rect.h / 2;
+		const parent = deepestParent(outline.root, centerX, centerY) ?? outline.root;
+		const node: OutlineNode = {
+			ref: `@e${nextNumber++}`, wireRef: undefined,
+			role: "AXImage", subrole: "", identifier: "", title: text, description: "", value: "",
+			actions: [], canPress: false, canFocus: false, canSetValue: false, canScroll: false,
+			canIncrement: false, canDecrement: false, isTextInput: false,
+			rect: { ...box.rect }, focused: false, offscreen: false, pictureOnly: true, truncated: false,
+			text: [], children: [], parent,
+		};
+		parent.children.push(node);
+		outline.nodes.push(node);
+		added += 1;
+	}
+	if (added) rebuildIndexes(outline);
+	return added;
 }
 
 function outlineRefNumber(ref: string): number {

@@ -1,8 +1,9 @@
 import { setTimeout as delay } from "node:timers/promises";
-import { parseLookResponse } from "../../outline.ts";
+import { attachOutlineOCR, parseLookResponse } from "../../outline.ts";
 import { assertPlatformArchitecture } from "../architecture.ts";
 import type { ComputerUsePlatformBackend, HelperActResult, PlatformDiagnostics, PlatformRoot } from "../types.ts";
 import { AndroidHelperClient } from "./helper.ts";
+import { ocrAvailable, recognizeImageText } from "./ocr.ts";
 
 type Transport = Pick<AndroidHelperClient, "command" | "dispose">;
 
@@ -62,7 +63,7 @@ export function createAndroidBackend(transport?: Transport): ComputerUsePlatform
 	const roots = async (signal?: AbortSignal): Promise<PlatformRoot[]> => parseAndroidRoots(await helper().command("listRoots", {}, { signal }));
 	return {
 		name: "android",
-		capabilities: { ocr: false, scopedRefresh: true, nativeTransactions: true, snapshotText: true },
+		capabilities: { ocr: ocrAvailable(), scopedRefresh: true, nativeTransactions: true, snapshotText: true },
 		shutdown() { client?.dispose(); client = undefined; },
 		async ensureReady(_ctx, state, signal) {
 			const raw = record(await helper().command("diagnostics", {}, { signal, timeoutMs: 5000 }));
@@ -106,9 +107,19 @@ export function createAndroidBackend(transport?: Transport): ComputerUsePlatform
 			const deadline = Date.now() + Math.max(100, Math.min(30000, options?.timeoutMs ?? 10000));
 			for (let attempt = 0; ; attempt++) {
 				try {
-					return parseLookResponse(await helper().command("look", { ...request.target, baseLookId: request.baseLookId, scopeRef: request.scopeRef,
+					const look = parseLookResponse(await helper().command("look", { ...request.target, baseLookId: request.baseLookId, scopeRef: request.scopeRef,
 						readText: request.readText, maxDimension: request.maxDimension, includeImage: request.includeImage },
 						{ ...options, timeoutMs: Math.max(100, deadline - Date.now()) }));
+					if (request.readText === "always" && look.image?.jpegBase64) {
+						try {
+							const boxes = await recognizeImageText(look.image, options?.signal);
+							if (boxes.length) attachOutlineOCR(look.parsedOutline!, boxes);
+							look.readText = { ...(look.readText ?? {}), requested: "always", executed: true };
+						} catch {
+							look.readText = { ...(look.readText ?? {}), requested: "always", executed: false };
+						}
+					}
+					return look;
 				} catch (error) {
 					// Only retry a discarded read, against the exact same generation-scoped root.
 					// Never retry input, transport failures, or an expired/replaced service.
