@@ -52,13 +52,13 @@ $HOME/.android/debug.keystore
 The build writes:
 
 ```text
-tmp/android-build/PiComputerUse-0.1.0-preview.17.apk
+tmp/android-build/PiComputerUse-0.1.0-preview.18.apk
 ```
 
 On Termux, the build also copies the APK to this directory when shared storage is available:
 
 ```text
-~/storage/shared/APK-BUILD/PiComputerUse-0.1.0-preview.17.apk
+~/storage/shared/APK-BUILD/PiComputerUse-0.1.0-preview.18.apk
 ```
 
 Install the APK with the Android package installer.
@@ -141,7 +141,7 @@ Refs belong to an observation; a ref from another observation is invalid.
 | `wait_for` | Text, role, value, or scoped condition in the selected window; uses accessibility events with a one-second fallback scan. |
 | `setText` | Semantic replacement in an editable, non-password node; checks the resulting value. |
 | `typeText` | Appends text to a ref target or the focused editable node; checks the resulting value. |
-| `keypress` | Single `Back`/`Escape`, `Enter`/`Return`, `Backspace`, `Delete`, `SelectAll`, `Copy`, `Cut`, `Paste`, `Home`, or `Recents` key. Backspace, Delete, SelectAll, Cut, and Paste verify the resulting text or selection. Copy reports `unknown` without reading the clipboard. Enter uses IME Enter or click; reports `unknown` without a postcondition. |
+| `keypress` | Single `Back`/`Escape`, `Enter`/`Return`, `Backspace`, `Delete`, `Left`, `Right`, `ShiftLeft`, `ShiftRight`, `SelectAll`, `Copy`, `Cut`, `Paste`, `Home`, or `Recents` key. Backspace, Delete, cursor keys, Shift selection, SelectAll, Cut, and Paste verify the resulting text or selection. Copy reports `unknown` without reading the clipboard. Enter uses IME Enter or click; reports `unknown` without a postcondition. |
 | `press`, semantic `click` | Accessibility action; reports `unknown` without a verified application result. |
 | `scroll` | One native vertical or horizontal scroll action on a scrollable ref, not an exact pixel distance. |
 | Coordinate `click`, `drag` | Needs an image-bearing observation, unchanged geometry, and a touch path that no higher window covers. A tap that observably focuses an editable control reports `worked`; other gestures stay `unknown`. |
@@ -200,7 +200,7 @@ They use the real registered tool definitions and native connection, not a mocke
 They are not a test of a reloaded Pi session or of every Android app.
 
 The current successful device run covers discovery, outline queries, screenshot, text replacement, text append, Save, and postcondition checks.
-It also covers stale-write rejection, historical text reads, long text paging, Backspace deletion, SelectAll/Cut/Paste round-trip, horizontal scrolling, batch stop on an uncertain step, cancelled queued input, coordinate bounds, a physical tap whose focus change was verified afterward, scoped refresh with ref reuse, Enter through a target action, Back closing a dialog, and a click plus focused `typeText` batch.
+It also covers stale-write rejection, historical text reads, long text paging, Backspace deletion, cursor movement, Shift selection, SelectAll/Cut/Paste round-trip, horizontal scrolling, batch stop on an uncertain step, cancelled queued input, coordinate bounds, a physical tap whose focus change was verified afterward, scoped refresh with ref reuse, Enter through a target action, Back closing a dialog, and a click plus focused `typeText` batch.
 Rotation was checked in landscape and restored to portrait with the accessibility settings unchanged.
 With the keyboard open, taps in the keyboard area, the status bar, the gesture bar, and a floating system window were rejected; a tap above the keyboard was delivered.
 Pause, revoke, and service restart were checked in preview.3.
@@ -215,7 +215,7 @@ Spacing uses density-independent units, and the page follows the system dark the
 The safe test page uses the same styling and keeps its test contract: the title `Pi Computer Use test page`,
 the element ids `fixture_input`, `fixture_save`, and `fixture_result`, and the row labels `Test row 1` to `Test row 25`.
 
-A `uiautomator dump` check on preview.17 measured the last button bottom at 2239 px.
+A `uiautomator dump` check on preview.18 measured the last button bottom at 2239 px.
 The navigation bar starts at 2346 px on that 2400 px screen.
 The setup activity stays excluded from discoverable roots while it is visible.
 Screenshots of the setup page are blocked by `FLAG_SECURE`, so that page was checked by layout bounds and a dark-mode smoke test, not by a picture.

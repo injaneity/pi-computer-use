@@ -177,6 +177,31 @@ try {
     console.log('PASS keypress Backspace deletes at the reported selection');
 
     look = await fixture();
+    const cursorStart = await client.command('act', action(look, 'fixture_input', 'setText', {text: 'abcde'}));
+    assert.equal(cursorStart.outcome, 'worked', JSON.stringify(cursorStart));
+    look = await fixture();
+    assert.equal((await client.command('act', action(look, 'fixture_input', 'keypress', {keys: ['Left']}))).outcome, 'worked');
+    look = await fixture();
+    assert.equal((await client.command('act', action(look, 'fixture_input', 'keypress', {keys: ['Right']}))).outcome, 'worked');
+    look = await fixture();
+    assert.equal((await client.command('act', action(look, 'fixture_input', 'keypress', {keys: ['Left']}))).outcome, 'worked');
+    look = await fixture();
+    assert.equal((await client.command('act', action(look, 'fixture_input', 'keypress', {keys: ['Backspace']}))).outcome, 'worked');
+    const afterCursor = await fixture();
+    assert.equal(afterCursor.parsedOutline.nodes.find(item => item.identifier === 'dev.picomputeruse:id/fixture_input').value, 'abce');
+    look = await fixture();
+    assert.equal((await client.command('act', action(look, 'fixture_input', 'setText', {text: 'abcde'}))).outcome, 'worked');
+    look = await fixture();
+    const shiftLeft = await client.command('act', action(look, 'fixture_input', 'keypress', {keys: ['ShiftLeft']}));
+    assert.equal(shiftLeft.outcome, 'worked', JSON.stringify(shiftLeft));
+    look = await fixture();
+    const shiftCut = await client.command('act', action(look, 'fixture_input', 'keypress', {keys: ['Cut']}));
+    assert.equal(shiftCut.outcome, 'worked', JSON.stringify(shiftCut));
+    const afterShift = await fixture();
+    assert.equal(afterShift.parsedOutline.nodes.find(item => item.identifier === 'dev.picomputeruse:id/fixture_input').value, 'abcd');
+    console.log('PASS Left/Right cursor movement and ShiftLeft selection editing');
+
+    look = await fixture();
     const clipValue = 'clip 123';
     const setClip = await client.command('act', action(look, 'fixture_input', 'setText', {text: clipValue}));
     assert.equal(setClip.outcome, 'worked', JSON.stringify(setClip));

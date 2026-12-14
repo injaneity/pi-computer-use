@@ -284,6 +284,36 @@ final class AndroidActions {
             start = existing.length(); end = existing.length();
         }
         if (end < start) { int swap = start; start = end; end = swap; }
+        if ("LEFT".equals(key) || "RIGHT".equals(key) || "SHIFT_LEFT".equals(key) || "SHIFT_RIGHT".equals(key)) {
+            if (!UiSnapshot.has(node, AccessibilityNodeInfo.ACTION_SET_SELECTION))
+                throw new IllegalArgumentException("unsupported_operation: target does not advertise selection");
+            boolean extend = key.startsWith("SHIFT_");
+            boolean right = key.endsWith("RIGHT");
+            int newStart, newEnd;
+            if (extend) {
+                newStart = start; newEnd = end;
+                if (right) newEnd = Math.min(existing.length(), end + 1);
+                else if (start != end) newEnd = Math.max(start, end - 1);
+                else { newStart = Math.max(0, start - 1); newEnd = end; }
+            } else if (start != end) {
+                int position = right ? end : start;
+                newStart = position; newEnd = position;
+            } else {
+                int position = right ? Math.min(existing.length(), start + 1) : Math.max(0, start - 1);
+                newStart = position; newEnd = position;
+            }
+            Bundle selection = new Bundle();
+            selection.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, newStart);
+            selection.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, newEnd);
+            guard.check();
+            boolean delivered = node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, selection);
+            if (!delivered) return result("unknown", false, "Accessibility action returned false; side effects are not ruled out.");
+            Thread.sleep(150); guard.check();
+            AccessibilityNodeInfo after = textTarget(ref, observation, before, service.window(before.rootRef));
+            boolean matched = after.getTextSelectionStart() == newStart && after.getTextSelectionEnd() == newEnd;
+            return result(matched ? "worked" : "unknown", true,
+                matched ? "Compared the selection after cursor movement." : "Cursor selection could not be verified.");
+        }
         if ("SELECT_ALL".equals(key)) {
             if (!UiSnapshot.has(node, AccessibilityNodeInfo.ACTION_SET_SELECTION))
                 throw new IllegalArgumentException("unsupported_operation: target does not advertise selection");

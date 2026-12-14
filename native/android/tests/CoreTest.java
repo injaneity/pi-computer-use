@@ -53,6 +53,8 @@ public final class CoreTest {
         check("SELECT_ALL".equals(Keys.normalize("Select all")), "select all key");
         check("PASTE".equals(Keys.normalize("Paste")), "paste key");
         check(Keys.isTextEdit("CUT") && !Keys.isTextEdit("BACK"), "text edit classification");
+        check("LEFT".equals(Keys.normalize("ArrowLeft")), "left key");
+        check("SHIFT_RIGHT".equals(Keys.normalize("shift+right")), "shift right key");
         check(Keys.normalize("F12") == null, "unknown key rejected");
         check(Keys.normalize(null) == null, "null key rejected");
         SnapshotStore<String> other = new SnapshotStore<>(2, 1000, clock::get);

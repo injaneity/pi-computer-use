@@ -30,6 +30,18 @@ public final class Keys {
                 return "CUT";
             case "paste":
                 return "PASTE";
+            case "left":
+            case "arrowleft":
+                return "LEFT";
+            case "right":
+            case "arrowright":
+                return "RIGHT";
+            case "shiftleft":
+            case "shift+left":
+                return "SHIFT_LEFT";
+            case "shiftright":
+            case "shift+right":
+                return "SHIFT_RIGHT";
             case "home":
                 return "HOME";
             case "recents":
@@ -40,6 +52,7 @@ public final class Keys {
     }
     public static boolean isTextEdit(String key) {
         return "BACKSPACE".equals(key) || "DELETE".equals(key) || "SELECT_ALL".equals(key)
-            || "COPY".equals(key) || "CUT".equals(key) || "PASTE".equals(key);
+            || "COPY".equals(key) || "CUT".equals(key) || "PASTE".equals(key)
+            || "LEFT".equals(key) || "RIGHT".equals(key) || "SHIFT_LEFT".equals(key) || "SHIFT_RIGHT".equals(key);
     }
 }
