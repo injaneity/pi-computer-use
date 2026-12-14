@@ -47,6 +47,9 @@ public final class CoreTest {
         check("BACK".equals(Keys.normalize(" Back ")), "back key");
         check("ENTER".equals(Keys.normalize("Return")), "return key");
         check("HOME".equals(Keys.normalize("home")), "home key");
+        check("BACKSPACE".equals(Keys.normalize("Backspace")), "backspace key");
+        check("DELETE".equals(Keys.normalize("del")), "delete key");
+        check("RECENTS".equals(Keys.normalize("Recents")), "recents key");
         check(Keys.normalize("F12") == null, "unknown key rejected");
         check(Keys.normalize(null) == null, "null key rejected");
         SnapshotStore<String> other = new SnapshotStore<>(2, 1000, clock::get);

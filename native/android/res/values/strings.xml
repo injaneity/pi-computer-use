@@ -67,10 +67,13 @@
     <string name="fixture_dialog_title">Test dialog</string>
     <string name="fixture_dialog_message">No external side effects.</string>
     <string name="fixture_dialog_close">Close</string>
+    <string name="fixture_section_horizontal">横向滚动测试</string>
+    <string name="fixture_horizontal_item">Horizontal item %1$d</string>
     <string name="fixture_section_scroll">滚动测试</string>
     <string name="fixture_row">Test row %1$d</string>
 
     <item name="fixture_input" type="id" />
+    <item name="fixture_horizontal" type="id" />
     <item name="fixture_save" type="id" />
     <item name="fixture_result" type="id" />
 </resources>

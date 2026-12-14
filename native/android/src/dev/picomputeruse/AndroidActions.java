@@ -101,8 +101,12 @@ final class AndroidActions {
         if (name.equals("keypress")) {
             JSONArray keys = params.optJSONArray("keys");
             if (keys == null || keys.length() != 1) throw new IllegalArgumentException("invalid_request: keypress needs exactly one key");
-            if (Keys.normalize(keys.optString(0)) == null)
+            String key = Keys.normalize(keys.optString(0));
+            if (key == null)
                 throw new IllegalArgumentException("unsupported_operation: key " + keys.optString(0) + " is not supported on Android");
+            if (("BACKSPACE".equals(key) || "DELETE".equals(key)) && target.has("ref")
+                && !observation.snapshot.nodes.get(target.getString("ref")).editable)
+                throw new IllegalArgumentException("unsupported_operation: " + key.toLowerCase(java.util.Locale.ROOT) + " target is not editable");
         }
         if (target.has("ref") && !observation.snapshot.nodes.containsKey(target.getString("ref")))
             throw new IllegalArgumentException("stale_element: ref does not belong to this observation");
@@ -225,12 +229,16 @@ final class AndroidActions {
         JSONArray keys = action.getJSONObject("params").getJSONArray("keys");
         String key = Keys.normalize(keys.getString(0));
         guard.check();
-        if ("BACK".equals(key) || "HOME".equals(key)) {
-            int global = "BACK".equals(key) ? AccessibilityService.GLOBAL_ACTION_BACK : AccessibilityService.GLOBAL_ACTION_HOME;
+        if ("BACK".equals(key) || "HOME".equals(key) || "RECENTS".equals(key)) {
+            int global = "BACK".equals(key) ? AccessibilityService.GLOBAL_ACTION_BACK
+                : "HOME".equals(key) ? AccessibilityService.GLOBAL_ACTION_HOME : AccessibilityService.GLOBAL_ACTION_RECENTS;
             boolean performed = service.performGlobalAction(global);
             if (!performed) return result("unknown", false, "Global action returned false; delivery is not guaranteed.");
             Thread.sleep(150); guard.check();
             return result("unknown", true, "Global key delivered; observe and check the postcondition.");
+        }
+        if ("BACKSPACE".equals(key) || "DELETE".equals(key)) {
+            return deleteKey(action, observation, before, window, key, guard);
         }
         AccessibilityNodeInfo node = target.has("ref")
             ? observation.snapshot.resolve(window, target.getString("ref")) : focusedNode(window, false);
@@ -253,6 +261,55 @@ final class AndroidActions {
         return result("unknown", true, before.fingerprint.equals(after.fingerprint)
             ? "Enter accepted; no verified result. Use an explicit postcondition."
             : "UI changed after Enter; use an explicit postcondition to confirm the requested result.");
+    }
+
+    private JSONObject deleteKey(JSONObject action, ComputerUseService.Observation observation, UiSnapshot before,
+                                 AccessibilityWindowInfo window, String key, BridgeServer.Guard guard) throws Exception {
+        JSONObject target = action.getJSONObject("target");
+        String ref = target.has("ref") ? target.getString("ref") : null;
+        AccessibilityNodeInfo node = ref != null
+            ? observation.snapshot.resolve(window, ref) : focusedNode(window, true);
+        if (node == null) throw new IllegalStateException("target_unavailable: no focused editable input");
+        if (node.isPassword()) throw new IllegalStateException("protected_input: password fields are not supported");
+        if (!node.isEditable()) throw new IllegalArgumentException("unsupported_operation: key target is not editable");
+        if (!UiSnapshot.has(node, AccessibilityNodeInfo.ACTION_SET_TEXT))
+            throw new IllegalArgumentException("unsupported_operation: target does not advertise set text");
+        String existing = UiSnapshot.string(node.getText());
+        int start = node.getTextSelectionStart(), end = node.getTextSelectionEnd();
+        if (start < 0 || end < 0 || start > existing.length() || end > existing.length()) {
+            start = existing.length(); end = existing.length();
+        }
+        if (end < start) { int swap = start; start = end; end = swap; }
+        String next; int cursor;
+        if (start != end) {
+            next = existing.substring(0, start) + existing.substring(end);
+            cursor = start;
+        } else if ("BACKSPACE".equals(key)) {
+            if (start == 0) return result("didnt", false, "No character before the cursor.");
+            next = existing.substring(0, start - 1) + existing.substring(start);
+            cursor = start - 1;
+        } else {
+            if (start >= existing.length()) return result("didnt", false, "No character after the cursor.");
+            next = existing.substring(0, start) + existing.substring(start + 1);
+            cursor = start;
+        }
+        Bundle arguments = new Bundle();
+        arguments.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, next);
+        guard.check();
+        boolean delivered = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments);
+        if (!delivered) return result("unknown", false, "Accessibility action returned false; side effects are not ruled out.");
+        Thread.sleep(150); guard.check();
+        AccessibilityNodeInfo after = ref != null
+            ? observation.snapshot.resolve(service.window(before.rootRef), ref) : focusedNode(service.window(before.rootRef), true);
+        boolean matched = after != null && next.equals(UiSnapshot.string(after.getText()));
+        if (matched && UiSnapshot.has(after, AccessibilityNodeInfo.ACTION_SET_SELECTION)) {
+            Bundle selection = new Bundle();
+            selection.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, cursor);
+            selection.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, cursor);
+            after.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, selection);
+        }
+        return result(matched ? "worked" : "unknown", true,
+            matched ? "Compared the target's text after deleting at the reported selection." : "Deletion could not be verified against the target.");
     }
 
     private JSONObject gesture(JSONObject action, ComputerUseService.Observation observation, UiSnapshot before, BridgeServer.Guard guard) throws Exception {

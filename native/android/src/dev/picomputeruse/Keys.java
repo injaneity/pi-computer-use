@@ -14,8 +14,16 @@ public final class Keys {
             case "enter":
             case "return":
                 return "ENTER";
+            case "backspace":
+            case "bksp":
+                return "BACKSPACE";
+            case "delete":
+            case "del":
+                return "DELETE";
             case "home":
                 return "HOME";
+            case "recents":
+                return "RECENTS";
             default:
                 return null;
         }

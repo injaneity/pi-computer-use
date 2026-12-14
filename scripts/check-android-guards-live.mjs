@@ -164,5 +164,33 @@ try {
     assert.equal(thirdPage.totalChars, 5000);
     assert.equal(thirdPage.hasMore, false);
     console.log('PASS long text read pages full node text');
+
+    look = await fixture();
+    const editValue = 'abcde';
+    const setEdit = await client.command('act', action(look, 'fixture_input', 'setText', {text: editValue}));
+    assert.equal(setEdit.outcome, 'worked', JSON.stringify(setEdit));
+    look = await fixture();
+    const backspace = await client.command('act', action(look, 'fixture_input', 'keypress', {keys: ['Backspace']}));
+    assert.equal(backspace.outcome, 'worked', JSON.stringify(backspace));
+    const afterBackspace = await fixture();
+    assert.equal(afterBackspace.parsedOutline.nodes.find(item => item.identifier === 'dev.picomputeruse:id/fixture_input').value, 'abcd');
+    console.log('PASS keypress Backspace deletes at the reported selection');
+
+    look = await fixture();
+    const horizontal = look.parsedOutline.nodes.find(item => item.identifier === 'dev.picomputeruse:id/fixture_horizontal');
+    assert(horizontal?.wireRef, 'Horizontal fixture scroll area must exist');
+    const firstItemBefore = look.parsedOutline.nodes.find(item => item.value === 'Horizontal item 1');
+    assert(firstItemBefore?.rect, 'Horizontal item 1 must be visible before scrolling');
+    const scrolled = await client.command('act', {
+        lookId: look.lookId, action: 'scroll', target: {ref: horizontal.wireRef},
+        params: {scrollX: 500, scrollY: 0}, policy: 'default',
+    });
+    assert.equal(scrolled.evidence?.delivered, true, JSON.stringify(scrolled));
+    await delay(250);
+    look = await fixture();
+    const firstItemAfter = look.parsedOutline.nodes.find(item => item.value === 'Horizontal item 1');
+    assert(firstItemAfter?.rect, 'Horizontal item 1 must remain in the outline after scrolling');
+    assert(firstItemAfter.rect.x < firstItemBefore.rect.x, `Expected horizontal movement: ${firstItemBefore.rect.x} -> ${firstItemAfter.rect.x}`);
+    console.log('PASS horizontal semantic scroll moves the fixture strip');
     console.log('Android native guard live checks passed.');
 } finally { await backend.shutdown(); }

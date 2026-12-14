@@ -10,6 +10,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -84,6 +85,22 @@ public final class FixtureActivity extends Activity {
             .show());
         dialogCard.addView(dialog);
         content.addView(dialogCard, Ui.top(this, 8));
+
+        content.addView(Ui.section(this, R.string.fixture_section_horizontal), Ui.top(this, 24));
+        LinearLayout horizontalCard = Ui.card(this);
+        HorizontalScrollView horizontal = new HorizontalScrollView(this);
+        horizontal.setId(R.id.fixture_horizontal);
+        horizontal.setHorizontalScrollBarEnabled(false);
+        LinearLayout strip = new LinearLayout(this);
+        strip.setOrientation(LinearLayout.HORIZONTAL);
+        for (int index = 1; index <= 10; index++) {
+            TextView chip = Ui.text(this, getString(R.string.fixture_horizontal_item, index), 15, R.color.text_primary, false);
+            chip.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));
+            strip.addView(chip);
+        }
+        horizontal.addView(strip);
+        horizontalCard.addView(horizontal);
+        content.addView(horizontalCard, Ui.top(this, 8));
 
         content.addView(Ui.section(this, R.string.fixture_section_scroll), Ui.top(this, 24));
         LinearLayout rows = Ui.card(this);
