@@ -15,6 +15,7 @@ const transport = {
             case 'diagnostics': return {protocolVersion:1, architectureVersion:1, pid:123, os:'android', accessibility:true, invariants};
             case 'listRoots': return all;
             case 'look': return {lookId:'look:1', capturedAt:1, window:{windowId:1, rootRef:'android:session:1'}, outline:{ref:'owned:0',role:'AXWindow',children:[]}, timings:{}};
+            case 'launchApp': return {bundleId: args.bundleId, launched: true};
             case 'act': return {outcome:'unknown', evidence:{delivered:true}};
             case 'actBatch': return {outcome:'unknown',steps:[{outcome:'worked'},{outcome:'unknown'}],stoppedAt:1};
             case 'readText': return {text:'fixture', offset:0,limit:7,totalChars:7,hasMore:false};
@@ -34,6 +35,7 @@ assert((await backend.listApps()).every(app => app.pid === undefined), 'no fabri
 assert.deepEqual((await backend.listRoots({bundleId:'two'})).map(root => root.bundleId), ['two']);
 assert.deepEqual(await backend.listRoots({pid:42}), []);
 assert.equal((await backend.getFrontmost()).bundleId, 'one');
+assert.deepEqual(await backend.launchApp?.({bundleId:'com.example.app'}), {bundleId:'com.example.app', launched:true});
 assert.equal((await backend.focusWindow({rootRef:'android:session:2'})).focused, false);
 assert.equal((await backend.observe({target:{rootRef:'android:session:1'},readText:'never',includeImage:false})).parsedOutline.nodes.length, 1);
 assert.equal((await backend.observe({target:{rootRef:'android:session:1'},baseLookId:'look:1',scopeRef:'owned:0',readText:'never',includeImage:false})).lookId, 'look:1');

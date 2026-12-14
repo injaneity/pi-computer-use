@@ -212,6 +212,15 @@ export interface PlatformWaitForResponse {
 	timeoutMs?: number;
 }
 
+export interface PlatformLaunchAppRequest {
+	bundleId: string;
+}
+
+export interface PlatformLaunchAppResult {
+	bundleId: string;
+	launched: boolean;
+}
+
 export interface ComputerUsePlatformBackend {
 	name: PlatformName;
 	/** A false value prevents unsupported OCR/scoped refresh attempts. Omitted preserves desktop behavior. */
@@ -220,6 +229,8 @@ export interface ComputerUsePlatformBackend {
 	shutdown?(): void | Promise<void>;
 	setActivity?(active: boolean): void | Promise<void>;
 	ensureReady(ctx: ExtensionContext, state: PlatformReadyState, signal?: AbortSignal): Promise<PlatformReadyState>;
+	/** Launch an installed app by platform bundle/package identity when supported. */
+	launchApp?(request: PlatformLaunchAppRequest, options?: { timeoutMs?: number; signal?: AbortSignal }): Promise<PlatformLaunchAppResult>;
 	listApps(signal?: AbortSignal): Promise<PlatformApp[]>;
 	listRoots(query: PlatformRootQuery, signal?: AbortSignal): Promise<PlatformRoot[]>;
 	getFrontmost(signal?: AbortSignal): Promise<PlatformFrontmostResult>;

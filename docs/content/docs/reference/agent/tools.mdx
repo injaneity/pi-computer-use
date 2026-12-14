@@ -169,6 +169,20 @@ Use after asynchronous UI changes instead of polling observe_ui.
 | `timeoutMs` | `number` | no | Maximum wait, default 10000ms minimum: `100`, maximum: `60000`. |
 | `stateId` | `string` | yes | Required state id owning every @e ref used by this operation |
 
+## `launch_app`
+
+Launch an installed Android app by package name and return an observed root state.
+
+### agent guidance
+
+Use to open an Android app by bundleId before observing it.
+
+### parameters
+
+| parameter | type | required | description and constraints |
+| --- | --- | --- | --- |
+| `bundleId` | `string` | yes | Exact installed Android package name |
+
 ## `launch_browser`
 
 Launch the configured Pi-managed CDP browser and return an observed browser-page state.

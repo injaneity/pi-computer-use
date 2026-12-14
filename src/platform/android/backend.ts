@@ -117,6 +117,11 @@ export function createAndroidBackend(transport?: Transport): ComputerUsePlatform
 				}
 			}
 		},
+		async launchApp(request, options) {
+			const raw = record(await helper().command("launchApp", { bundleId: request.bundleId }, { signal: options?.signal, timeoutMs: 15_000 }));
+			if (raw.launched !== true || string(raw.bundleId) !== request.bundleId) throw new Error("Android launch returned an invalid result.");
+			return { bundleId: request.bundleId, launched: true };
+		},
 		async act(request, options) { return actionResult(await helper().command("act", { ...request }, options)); },
 		async actBatch(requests, options) { return actionResult(await helper().command("actBatch", { actions: requests }, options)); },
 		async readText(args, options) { return await helper().command("readText", { ...args }, options); },

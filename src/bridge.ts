@@ -13,7 +13,7 @@ import { normalizeFindParams } from "./find-params.ts";
 import { noteAfterAct, noteFromLook, noteRegionKeyForRef, renderNote, type WindowNote } from "./note.ts";
 import { controlLine, foldToBudget, graftScopedOutline, nodeByRef, outlineNodeLabel, outlineNodePath, rankedTextMatch, renderInteractiveControls, restoreOutline, searchOutline, searchOutlineRanked, serializeOutline, serializeOutlineNodeShallow, serializeOutlineSearchMatch, type LookResponse, type Outline, type OutlineChange, type OutlineDiff, type OutlineNode, type OutlineSearchMatch, type SerializedOutline, type SerializedOutlineNode, type SerializedOutlineSearchMatch } from "./outline.ts";
 import { applyOutputEnvelope, boundToolError, clearStoredOutputs, readStoredOutput, UI_TEXT_PAGE_CHARS } from "./output.ts";
-import { AGENT_TOOL_NAMES, type ActParams, type EvaluateBrowserParams, type ExpandUiParams, type ImageMode, type InspectUiParams, type LaunchBrowserParams, type FindParams, type NavigateBrowserParams, type ObserveDetail, type ObserveParams, type ObserveTargetParams, type ReadTextParams, type RootSelector, type SearchUiParams, type UiAction, type WaitForParams } from "./contract.ts";
+import { AGENT_TOOL_NAMES, type ActParams, type EvaluateBrowserParams, type ExpandUiParams, type ImageMode, type InspectUiParams, type LaunchAppParams, type LaunchBrowserParams, type FindParams, type NavigateBrowserParams, type ObserveDetail, type ObserveParams, type ObserveTargetParams, type ReadTextParams, type RootSelector, type SearchUiParams, type UiAction, type WaitForParams } from "./contract.ts";
 import { toFiniteNumber } from "./platform/coerce.ts";
 import { currentPlatformBackend } from "./platform/index.ts";
 import { appIdentity, resourceKeyForTarget, rootIdentity } from "./platform/identity.ts";
@@ -23,7 +23,7 @@ import { ResourceScheduler } from "./runtime.ts";
 import { scoreWindow, shouldPreferForegroundModalWindow } from "./root-selection.ts";
 import { SavedStates, type CurrentCapture, type CurrentTarget, type OperationState } from "./state.ts";
 import { changesBetween, renderChanges, stabilizeRefs } from "./view.ts";
-export type { ActParams, EvaluateBrowserParams, ExpandUiParams, ImageMode, InspectUiParams, LaunchBrowserParams, FindParams, MouseButtonName, NavigateBrowserParams, ObserveParams, ObserveTargetParams, ReadTextParams, RootSelector, SearchUiParams, StateTargetParams, UiAction, WaitForParams } from "./contract.ts";
+export type { ActParams, EvaluateBrowserParams, ExpandUiParams, ImageMode, InspectUiParams, LaunchAppParams, LaunchBrowserParams, FindParams, MouseButtonName, NavigateBrowserParams, ObserveParams, ObserveTargetParams, ReadTextParams, RootSelector, SearchUiParams, StateTargetParams, UiAction, WaitForParams } from "./contract.ts";
 
 interface ActivationFlags {
 	activated: boolean;
@@ -2237,6 +2237,41 @@ async function waitForCdpPort(port: number, signal?: AbortSignal): Promise<void>
 	throw new Error(`Managed browser did not expose CDP on port ${port} within ${MANAGED_BROWSER_READY_TIMEOUT_MS}ms.`);
 }
 
+async function performLaunchApp(params: LaunchAppParams, signal?: AbortSignal): Promise<AgentToolResult<ComputerUseDetails>> {
+	const bundleId = trimOrUndefined(params.bundleId);
+	if (!bundleId) throw new Error("launch_app.bundleId is required.");
+	if (!currentPlatformBackend.launchApp) throw new Error("launch_app is not supported on this platform.");
+	const launched = await currentPlatformBackend.launchApp({ bundleId }, { signal, timeoutMs: 15_000 });
+	if (!launched.launched) throw new Error(`launch_app did not launch '${bundleId}'.`);
+	const config = getComputerUseConfig();
+	const deadline = Date.now() + 8_000;
+	let chosen: ListWindowsDetails["windows"][number] | undefined;
+	while (Date.now() < deadline) {
+		throwIfAborted(signal);
+		const roots = await currentPlatformBackend.listRoots({ bundleId }, signal);
+		const matches = collectBroadWindowDetails(roots, config).filter(item => item.bundleId === bundleId);
+		chosen = matches.find(item => item.isFocused) ?? matches.find(item => item.isMain) ?? matches[0];
+		if (chosen) break;
+		await sleep(150, signal);
+	}
+	if (!chosen) throw new Error(`Launched '${bundleId}', but no accessible window appeared within 8 seconds. Call find_roots and observe_ui.`);
+	const state = operationState();
+	state.currentImageMode = "auto";
+	const selection: ObserveTargetParams = { root: chosen.windowRef };
+	const requestedTarget = await resolveTargetByWindowSelector(chosen.windowRef, signal);
+	const resourceKey = desktopResourceKey(requestedTarget);
+	const scheduled = await resourceScheduler.read(resourceKey, async (epoch) => {
+		state.resourceKey = resourceKey;
+		state.epoch = epoch;
+		return await captureCurrentTarget(signal, "auto", AUTO_IMAGE_MAX_DIMENSION, requestedTarget, true);
+	});
+	const captureResult = scheduled.value;
+	if (!matchesObserveSelection(captureResult.target, selection) && !sameRootIdentity(captureResult.target, requestedTarget))
+		throw new Error(`Launched '${bundleId}', but the observed target drifted. Call find_roots and observe_ui.`);
+	const summary = `Launched ${bundleId}. Observed ${captureResult.target.windowRef ? `${captureResult.target.windowRef} ` : ""}${captureResult.target.appName} — ${captureResult.target.windowTitle}. Returned the latest outline state.`;
+	return await buildToolResult("launch_app", summary, captureResult, executionTrace("look", "stealth"), signal, "auto", undefined, "compact");
+}
+
 // Side effects: starts a Pi-managed browser process, replaces any previous managed browser,
 // and sets PI_COMPUTER_USE_CDP_PORT for subsequent CDP context discovery.
 async function performLaunchBrowser(params: LaunchBrowserParams, signal?: AbortSignal): Promise<AgentToolResult<BrowserObservationDetails>> {
@@ -2367,6 +2402,7 @@ export const executeInspectUi = makeToolExecutor("inspect_ui", performInspectUi)
 export const executeAct = makeToolExecutor<ActParams, ComputerUseDetails | TerminalDesktopActionDetails | BrowserObservationDetails>("act_ui", performAct);
 export const executeNavigateBrowser = makeToolExecutor("navigate_browser", performNavigateBrowser);
 export const executeEvaluateBrowser = makeToolExecutor("evaluate_browser", performEvaluateBrowser);
+export const executeLaunchApp = makeToolExecutor("launch_app", performLaunchApp);
 export const executeLaunchBrowser = makeToolExecutor("launch_browser", performLaunchBrowser);
 
 export function reconstructStateFromBranch(ctx: ExtensionContext): void {
@@ -2501,6 +2537,7 @@ The normal loop is:
 | `act_ui` | Perform checked actions and return the resulting saved state, showing its changes or a full view when needed. |
 | `read_text` | Read fixed pages from state-owned `@e` text or immutable `@o` output. |
 | `wait_for` | Wait for a precise, optionally scoped condition. |
+| `launch_app` | Launch an installed app by bundle id and return its observed root state. |
 | `launch_browser` | Start a managed CDP browser and return its observed page state. |
 | `navigate_browser` | Navigate the browser page owned by a state. |
 | `evaluate_browser` | Evaluate JavaScript in the browser page owned by a state. |

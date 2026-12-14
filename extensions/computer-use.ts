@@ -6,6 +6,7 @@ import {
 	executeEvaluateBrowser,
 	executeExpandUi,
 	executeInspectUi,
+	executeLaunchApp,
 	executeLaunchBrowser,
 	executeFind,
 	executeNavigateBrowser,
@@ -139,6 +140,15 @@ const waitForTool = defineTool({
 	execute: executeWaitFor,
 });
 
+const launchAppTool = defineTool({
+	name: "launch_app",
+	label: "Launch App",
+	description: "Launch an installed Android app by package name and return an observed root state.",
+	promptSnippet: "Use to open an Android app by bundleId before observing it.",
+	parameters: Type.Object({ bundleId: Type.String({ description: "Exact installed Android package name" }) }),
+	execute: executeLaunchApp,
+});
+
 const launchBrowserTool = defineTool({
 	name: "launch_browser",
 	label: "Launch Browser Context",
@@ -167,7 +177,7 @@ const evaluateBrowserTool = defineTool({
 	execute: executeEvaluateBrowser,
 });
 
-const COMPUTER_USE_TOOLS = [findTool, observeTool, searchUiTool, expandUiTool, inspectUiTool, actTool, readTextTool, waitForTool, launchBrowserTool, navigateBrowserTool, evaluateBrowserTool];
+const COMPUTER_USE_TOOLS = [findTool, observeTool, searchUiTool, expandUiTool, inspectUiTool, actTool, readTextTool, waitForTool, launchAppTool, launchBrowserTool, navigateBrowserTool, evaluateBrowserTool];
 const COMPUTER_USE_TOOL_NAMES = new Set(COMPUTER_USE_TOOLS.map((tool) => tool.name));
 
 function formatConfigStatus(): string {
@@ -181,7 +191,12 @@ function formatConfigStatus(): string {
 		`activity_glow: ${loaded.config.activity_glow ? "enabled" : "disabled"}`,
 		"",
 		"Sources:",
-		...loaded.sources.map((source) => `- ${source.path}: ${source.error ? `error: ${source.error}` : source.exists ? "loaded" : "not found"}`),
+		...loaded.sources.map((source) => {
+			let status = "not found";
+			if (source.error) status = `error: ${source.error}`;
+			else if (source.exists) status = "loaded";
+			return `- ${source.path}: ${status}`;
+		}),
 		`- env overrides: ${Object.keys(loaded.env).join(", ") || "none"}`,
 	].join("\n");
 }
@@ -210,18 +225,18 @@ export default function computerUseExtension(pi: ExtensionAPI): void {
 		const config = getComputerUseConfig();
 		if (process.platform !== "darwin" || config.headless || !config.activity_glow || !COMPUTER_USE_TOOL_NAMES.has(event.toolName)) return;
 		activityGlowActive = true;
-		try { await setComputerUseActivity(true); } catch {}
+		try { await setComputerUseActivity(true); } catch (error) { void error; }
 	});
 
 	pi.on("agent_end", async () => {
 		if (!activityGlowActive) return;
 		activityGlowActive = false;
-		try { await setComputerUseActivity(false); } catch {}
+		try { await setComputerUseActivity(false); } catch (error) { void error; }
 	});
 
 	pi.on("session_shutdown", async () => {
 		activityGlowActive = false;
-		try { await setComputerUseActivity(false); } catch {}
+		try { await setComputerUseActivity(false); } catch (error) { void error; }
 		await shutdownComputerUseSession();
 	});
 }

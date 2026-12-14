@@ -3,6 +3,7 @@ package dev.picomputeruse;
 import android.accessibilityservice.AccessibilityService;
 import android.app.KeyguardManager;
 import android.content.Context;
+import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Rect;
 import android.hardware.HardwareBuffer;
@@ -86,6 +87,7 @@ public final class ComputerUseService extends AccessibilityService {
             case "waitFor": return waitFor(args, guard);
             case "act": return actions.act(args, guard);
             case "actBatch": return actions.batch(args, guard);
+            case "launchApp": return launchApp(args, guard);
             default: throw new IllegalArgumentException("unsupported_operation: " + command);
         }
     }
@@ -97,7 +99,7 @@ public final class ComputerUseService extends AccessibilityService {
             .put("pid", android.os.Process.myPid()).put("os", "android").put("sdk", Build.VERSION.SDK_INT)
             .put("arch", Build.SUPPORTED_ABIS[0]).put("sessionId", generation).put("accessibility", true)
             .put("screenRecording", true).put("preview", true)
-            .put("capabilities", new JSONArray(Arrays.asList("roots", "outline", "scopeRefresh", "windowScreenshot", "readText", "waitFor", "setText", "typeText", "keypress", "press", "scroll", "drag")));
+            .put("capabilities", new JSONArray(Arrays.asList("roots", "outline", "scopeRefresh", "windowScreenshot", "readText", "waitFor", "setText", "typeText", "keypress", "press", "scroll", "drag", "launchApp")));
     }
 
     String rootRef(AccessibilityWindowInfo window, AccessibilityNodeInfo root) {
@@ -264,6 +266,19 @@ public final class ComputerUseService extends AccessibilityService {
 
     Observation observation(String lookId, boolean writable) { return writable ? observations.requireWritable(lookId) : observations.get(lookId); }
     void invalidateWrites() { observations.invalidateWrites(); }
+
+    private JSONObject launchApp(JSONObject args, BridgeServer.Guard guard) throws Exception {
+        String bundleId = args.optString("bundleId", "").trim();
+        if (!bundleId.matches("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+$"))
+            throw new IllegalArgumentException("invalid_request: invalid Android package name");
+        guard.check();
+        Intent launch = getPackageManager().getLaunchIntentForPackage(bundleId);
+        if (launch == null) throw new IllegalStateException("app_not_found: no launchable activity for " + bundleId);
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+        try { startActivity(launch); }
+        catch (Exception error) { throw new IllegalStateException("launch_failed: " + error.getMessage(), error); }
+        return new JSONObject().put("bundleId", bundleId).put("launched", true);
+    }
 
     private JSONObject readText(JSONObject args) throws Exception {
         Observation observation = observation(args.getString("lookId"), false);
