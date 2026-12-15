@@ -402,6 +402,8 @@ function settleMsForExecution(execution: ExecutionTrace): number {
 	// Any deltaSource means the helper already awaited UI quiescence; the
 	// bridge must not double-pay with its own settle sleep.
 	if (execution.performed?.deltaSource) return 0;
+	// The Android companion waits and verifies after each native action itself.
+	if (currentPlatformBackend.name === "android") return 0;
 	if (execution.variant === "stealth") {
 		switch (execution.strategy) {
 			case "browser_open_location":
@@ -533,6 +535,7 @@ function imageFallbackReason(
 	imageMode: ImageMode = "auto",
 ): { reason: NonNullable<ComputerUseDetails["imageReason"]>; message: string } | undefined {
 	if (imageMode === "never") return undefined;
+	if (!result.look.image?.jpegBase64) return undefined;
 	if (imageMode === "always") return { reason: "fallback_recovery", message: "An image was requested explicitly for visual verification." };
 	const outline = result.outline;
 	const labeled = outline.nodes.filter((node) => outlineNodeLabel(node)).length;
@@ -805,23 +808,45 @@ async function resolveTargetByWindowSelector(selector: RootSelector, signal?: Ab
 
 	const current = operationState().currentTarget;
 	if (current?.windowRef === normalized) {
-		return await resolveCurrentTarget(signal);
+		try {
+			return await resolveCurrentTarget(signal);
+		} catch (error) {
+			// Android navigation replaces the window id; fall through to the
+			// same-app rebind path below instead of failing with a stale root.
+			if (currentPlatformBackend.name !== "android") throw error;
+		}
 	}
 
 	const fromRef = runtimeState.windowRefs.get(normalized);
 	if (fromRef) {
 		const app: HelperApp = { appName: fromRef.appName, bundleId: fromRef.bundleId, pid: fromRef.pid };
 		const windows = await listWindows(fromRef.pid, signal, fromRef.bundleId);
-		const match = currentPlatformBackend.name === "android"
+		let match = currentPlatformBackend.name === "android"
 			? windows.find((window) => window.rootRef === fromRef.nativeWindowRef)
 			:
 			(fromRef.windowId ? windows.find((window) => window.windowId === fromRef.windowId) : undefined) ??
 			(fromRef.nativeWindowRef ? windows.find((window) => window.windowRef === fromRef.nativeWindowRef) : undefined) ??
 			windows.find((window) => normalizeText(window.title || "(untitled)") === normalizeText(fromRef.windowTitle));
+		if (!match && currentPlatformBackend.name === "android" && fromRef.bundleId) {
+			// Android navigation can replace the window while the app keeps focus.
+			// Follow the app's focused window and keep the @r alias stable.
+			match = windows.find((window) => window.isFocused) ?? windows.find((window) => window.isMain) ?? (windows.length === 1 ? windows[0] : undefined);
+		}
 		if (!match) {
 			throw new Error(`Root ref '${normalized}' is stale. Call find_roots again and choose a current window.`);
 		}
 		const resolved = toResolvedTarget(app, match);
+		if (resolved.windowRef !== normalized && currentPlatformBackend.name === "android") {
+			const rebound: WindowRefRecord = {
+				...fromRef, ref: normalized, appName: resolved.appName, bundleId: resolved.bundleId, pid: resolved.pid,
+				windowTitle: resolved.windowTitle, windowId: resolved.windowId, nativeWindowRef: resolved.nativeWindowRef,
+				framePoints: resolved.framePoints, scaleFactor: resolved.scaleFactor, isMinimized: resolved.isMinimized,
+				isOnscreen: resolved.isOnscreen, isMain: resolved.isMain, isFocused: resolved.isFocused,
+			};
+			runtimeState.windowRefs.set(normalized, rebound);
+			runtimeState.windowRefByIdentity.set(windowRecordIdentity(rebound), normalized);
+			resolved.windowRef = normalized;
+		}
 		setCurrentTarget(resolved);
 		return resolved;
 	}
@@ -1136,14 +1161,18 @@ function currentLookOrThrow(): LookResponse {
 }
 
 function ensurePointIsInLookImage(x: number, y: number, look: LookResponse, errorPrefix = "Coordinates"): void {
-	if (!look.image?.jpegBase64) {
+	const hasImage = Boolean(look.image?.jpegBase64);
+	if (!hasImage && currentPlatformBackend.name !== "android") {
 		throw new Error(`${errorPrefix} require an image-bearing root. This look is outline-only; use an @e ref with a semantic action or observe an image-bearing root.`);
 	}
 	if (!Number.isFinite(x) || !Number.isFinite(y)) {
 		throw new Error(`${errorPrefix} must be finite numbers.`);
 	}
-	if (x < 0 || y < 0 || x >= look.image.width || y >= look.image.height) {
-		throw new Error(`${errorPrefix} (${Math.round(x)},${Math.round(y)}) are outside the latest look image bounds (${look.image.width}x${look.image.height}). Call observe_ui again and retry.`);
+	// Android outline-only observations use window points; image-bearing ones use image pixels.
+	const width = look.image?.width ?? look.window.framePoints.w;
+	const height = look.image?.height ?? look.window.framePoints.h;
+	if (x < 0 || y < 0 || x >= width || y >= height) {
+		throw new Error(`${errorPrefix} (${Math.round(x)},${Math.round(y)}) are outside the latest look bounds (${width}x${height}). Call observe_ui again and retry.`);
 	}
 }
 
@@ -1202,7 +1231,9 @@ async function helperAct(
 	};
 	const textTimeout = "text" in action.params ? action.params.text.length * 25 + 4_000 : COMMAND_TIMEOUT_MS;
 	const timeoutMs = Math.max(COMMAND_TIMEOUT_MS, textTimeout);
-	if ((action.usesCurrentFocus || action.needsForeground) && !headless) {
+	// Android exposes no focus-preserving background input; do not spend a
+	// round trip on a policy the companion rejects.
+	if ((action.usesCurrentFocus || action.needsForeground || currentPlatformBackend.name === "android") && !headless) {
 		const foreground = checked(await currentPlatformBackend.act(helperActRequest(target, action, "foreground"), { signal, timeoutMs }));
 		const trace = executionTraceFromAct(foreground, "foreground");
 		trace.backgroundFirst = false;
@@ -1606,7 +1637,8 @@ async function performWaitFor(params: WaitForParams, signal?: AbortSignal): Prom
 		timeoutMs,
 	}, { signal, timeoutMs: timeoutMs + 2_000 });
 	if (!state.resourceKey || state.epoch === undefined) throw new Error("The observation has no live resource identity. Observe again.");
-	const refreshed = (await resourceScheduler.readAt(state.resourceKey, state.epoch, async () => await captureCurrentTarget(signal, "auto"))).value;
+	const refreshed = (await resourceScheduler.readAt(state.resourceKey, state.epoch,
+		async () => await captureCurrentTarget(signal, "auto", AUTO_IMAGE_MAX_DIMENSION, undefined, currentPlatformBackend.name !== "android"))).value;
 	const transition = changesBetween(baseView.outline, refreshed.outline);
 	const useDiff = !transition.useFullView;
 	const matches = searchOutline(refreshed.outline, text, role, undefined, 1);
@@ -1717,7 +1749,7 @@ async function performSearchUi(params: SearchUiParams, signal?: AbortSignal): Pr
 	let matches = ranked.matches;
 	let escalatedOCR = false;
 	const look = state.currentLook;
-	if (currentPlatformBackend.capabilities?.ocr !== false && shouldEscalateSearchOCR(matches, text) && look && look.readText?.requested !== "never" && !look.readText?.executed && state.lastSearchOcrEscalatedLookId !== look.lookId) {
+	if (currentPlatformBackend.name !== "android" && currentPlatformBackend.capabilities?.ocr !== false && shouldEscalateSearchOCR(matches, text) && look && look.readText?.requested !== "never" && !look.readText?.executed && state.lastSearchOcrEscalatedLookId !== look.lookId) {
 		state.lastSearchOcrEscalatedLookId = look.lookId;
 		const currentTarget = await ensureTargetWindowId(await resolveCurrentTarget(signal), signal);
 		// captureCurrentTarget adopts the new look/outline/capture into
@@ -1810,9 +1842,13 @@ async function performInspectUi(params: InspectUiParams): Promise<AgentToolResul
 }
 
 function prepareUiAction(action: UiAction, state: ActionState, look: LookResponse, headless: boolean): PreparedAction {
+	const image = look.image ?? (currentPlatformBackend.name === "android"
+		? { width: look.window.framePoints.w, height: look.window.framePoints.h }
+		: undefined);
 	return prepareAction(action, state, {
 		headless,
-		image: look.image,
+		image,
+		refFallbackTap: currentPlatformBackend.name === "android",
 		node: outlineNodeByRef,
 		center: outlineNodeCenter,
 		validatePoint: (x, y, label) => ensurePointIsInLookImage(x, y, look, label),
@@ -1996,7 +2032,7 @@ async function performDesktopTransaction(params: ActParams, actions: UiAction[],
 	const baseView = { stateId: state.currentCapture!.stateId, outline: state.currentOutline! };
 	const condition = params.expect ? validateCondition(params.expect) : undefined;
 	const scopeNode = condition ? conditionScopeNode(look.parsedOutline!, condition) : undefined;
-	const target = await ensureTargetWindowId(await resolveCurrentTarget(signal, { preferModal: false }), signal);
+	let target = await ensureTargetWindowId(await resolveCurrentTarget(signal, { preferModal: false }), signal);
 	const noteBefore = state.currentNote;
 	return await withWindowWriteLock(target, async () => {
 		const headless = getComputerUseConfig().headless;
@@ -2007,17 +2043,53 @@ async function performDesktopTransaction(params: ActParams, actions: UiAction[],
 				const { text: expectedText, role: expectedRole, value: expectedValue, scopeExact, gone, timeoutMs } = condition;
 				const beforePresent = outlineConditionPresent(look.parsedOutline!, condition);
 				const desiredWasPreexisting = beforePresent !== gone;
-				const verification = await currentPlatformBackend.waitFor({
-					...nativeWindowRequest(target),
-					lookId: look.parsedOutline!.lookId,
+				const conditionArgs = {
 					text: expectedText,
 					role: platformRole(look.parsedOutline!, expectedRole),
 					value: expectedValue,
-					scopeRef: scopeNode ? wireRefForNode(scopeNode) : undefined,
 					scopeExact,
 					gone,
 					timeoutMs,
-				}, { signal, timeoutMs: timeoutMs + 2_000 });
+				};
+				let verification;
+				try {
+					verification = await currentPlatformBackend.waitFor({
+						...nativeWindowRequest(target),
+						lookId: look.parsedOutline!.lookId,
+						...conditionArgs,
+						scopeRef: scopeNode ? wireRefForNode(scopeNode) : undefined,
+					}, { signal, timeoutMs: timeoutMs + 2_000 });
+				} catch (waitError) {
+					const message = waitError instanceof Error ? waitError.message : String(waitError);
+					if (currentPlatformBackend.name !== "android" || scopeNode || !target.windowRef
+						|| !/stale|closed|no longer|unavailable/i.test(message)) throw waitError;
+					// Android navigation briefly removes the old window before the new one
+					// appears; retry on the app's focused window until it settles.
+					let lastError: unknown = waitError;
+					const recoveryDeadline = Date.now() + Math.max(1_000, timeoutMs + 2_000);
+					while (!verification && Date.now() < recoveryDeadline) {
+						await sleep(80, signal);
+						let candidate: ResolvedTarget;
+						try {
+							candidate = await resolveTargetByWindowSelector(target.windowRef, signal);
+						} catch (resolveError) {
+							lastError = resolveError;
+							continue;
+						}
+						try {
+							verification = await currentPlatformBackend.waitFor({
+								...nativeWindowRequest(candidate),
+								...conditionArgs,
+							}, { signal, timeoutMs: Math.max(200, recoveryDeadline - Date.now()) });
+							target = candidate;
+						} catch (nextError) {
+							lastError = nextError;
+							const nextMessage = nextError instanceof Error ? nextError.message : String(nextError);
+							if (!/stale|closed|no longer|unavailable/i.test(nextMessage)) throw nextError;
+						}
+					}
+					if (!verification) throw lastError instanceof Error ? lastError : new Error("Android successor window did not settle.");
+				}
 				const effectiveTimeoutMs = verification.timeoutMs ?? timeoutMs;
 				let verificationStatus: "verified" | "preexisting" | "failed" = "failed";
 				if (verification.found) verificationStatus = desiredWasPreexisting ? "preexisting" : "verified";
@@ -2039,7 +2111,32 @@ async function performDesktopTransaction(params: ActParams, actions: UiAction[],
 			} else {
 				await sleep(settleMsForExecution(execution), signal);
 			}
-			const capture = await captureCurrentTarget(signal, "auto", AUTO_IMAGE_MAX_DIMENSION, target);
+			// Android semantic successors stay outline-only; coordinate input can
+			// request a visual observation when it is actually needed.
+			const android = currentPlatformBackend.name === "android";
+			let capture: CaptureResult | undefined;
+			try {
+				capture = await captureCurrentTarget(signal, "auto", AUTO_IMAGE_MAX_DIMENSION, target, !android);
+			} catch (successorError) {
+				const message = successorError instanceof Error ? successorError.message : String(successorError);
+				if (!android || !target.windowRef || !/stale|closed|no longer|unavailable/i.test(message)) throw successorError;
+				// In-app navigation can replace the Android window after a tap; follow
+				// the app's focused window until it appears instead of failing the result.
+				let lastError: unknown = successorError;
+				const recoveryDeadline = Date.now() + 2_500;
+				while (!capture && Date.now() < recoveryDeadline) {
+					await sleep(80, signal);
+					try {
+						const rebound = await resolveTargetByWindowSelector(target.windowRef, signal);
+						capture = await captureCurrentTarget(signal, "auto", AUTO_IMAGE_MAX_DIMENSION, rebound, false);
+					} catch (nextError) {
+						lastError = nextError;
+						const nextMessage = nextError instanceof Error ? nextError.message : String(nextError);
+						if (!/stale|closed|no longer|unavailable/i.test(nextMessage)) throw nextError;
+					}
+				}
+				if (!capture) throw lastError instanceof Error ? lastError : successorError;
+			}
 			execution.outcome = outcomeAfterObservedValues(execution.outcome ?? "unknown", executedActions, (ref) => nodeByRef(capture.outline, ref)?.value);
 			for (const action of executedActions) {
 				state.currentNote = noteAfterAct(state.currentNote ?? noteBefore, action.ref, capture.outline, { window: noteWindowForTarget(capture.target, capture.look), rootDelta: execution.rootDelta });
@@ -2128,6 +2225,65 @@ function validateActionTarget(action: UiAction): void {
 	if (action.action === "press" && !hasRef) throw new Error("press requires an actionable ref.");
 	if (action.action === "scroll" && toFiniteNumber(action.scrollX, 0) === 0 && toFiniteNumber(action.scrollY, 0) === 0) throw new Error("scroll requires a non-zero scrollX or scrollY delta.");
 	if (action.clickCount !== undefined && (!Number.isInteger(action.clickCount) || action.clickCount < 1 || action.clickCount > 3)) throw new Error("clickCount must be an integer from 1 to 3.");
+}
+
+interface FindAndTapParams {
+	text: string;
+	role?: string;
+	bundleId?: string;
+	scroll?: boolean;
+	maxScrolls?: number;
+	expectText?: string;
+	expectTimeoutMs?: number;
+}
+
+async function performFindAndTap(params: FindAndTapParams, signal?: AbortSignal): Promise<AgentToolResult<ComputerUseDetails | TerminalDesktopActionDetails | BrowserObservationDetails>> {
+	const text = params.text?.trim();
+	if (!text) throw new Error("find_and_tap.text is required.");
+	const maxScrolls = Math.max(0, Math.min(6, Math.round(Number.isFinite(params.maxScrolls) ? params.maxScrolls! : 4)));
+	const allowScroll = params.scroll !== false;
+	const bundleId = params.bundleId?.trim();
+	if (bundleId) {
+		if (currentPlatformBackend.name !== "android") throw new Error("find_and_tap.bundleId is supported only on Android.");
+		await performLaunchApp({ bundleId }, signal);
+	} else {
+		await performObserve({ mode: "semantic", detail: "compact" }, signal);
+	}
+	let lastError: unknown;
+	for (let attempt = 0; attempt <= maxScrolls; attempt++) {
+		const state = operationState();
+		const outline = state.currentOutline;
+		const stateId = state.currentCapture?.stateId;
+		if (!outline || !stateId) throw new Error("find_and_tap has no observed UI state.");
+		const ranked = searchOutlineRanked(outline, text, params.role, undefined, 5).matches;
+		const choice = ranked.find((match) => match.node.wireRef && !match.node.pictureOnly) ?? ranked[0];
+		if (choice) {
+			const expect = params.expectText
+				? { text: params.expectText, timeoutMs: Math.max(100, Math.min(10_000, Math.round(params.expectTimeoutMs ?? 3_000))) }
+				: undefined;
+			return await performAct({
+				stateId,
+				actions: [{ action: "click", ref: choice.node.ref }],
+				expect,
+			}, signal) as AgentToolResult<ComputerUseDetails | TerminalDesktopActionDetails>;
+		}
+		if (!allowScroll || attempt === maxScrolls) break;
+		const scroller = outline.nodes.find((node) => node.canScroll && node.actions.includes("scroll"))
+			?? outline.nodes.find((node) => node.canScroll);
+		if (!scroller) break;
+		try {
+			const scrolled = await performAct({
+				stateId,
+				actions: [{ action: "scroll", ref: scroller.ref, scrollY: 1200 }],
+			}, signal) as AgentToolResult<ComputerUseDetails | TerminalDesktopActionDetails>;
+			const details = scrolled.details as { status?: string };
+			if (details?.status !== "ok") await performObserve({ mode: "semantic", detail: "compact" }, signal);
+		} catch (error) {
+			lastError = error;
+			await performObserve({ mode: "semantic", detail: "compact" }, signal);
+		}
+	}
+	throw new Error(`find_and_tap: text '${text}' was not found after ${allowScroll ? maxScrolls + 1 : 1} screen${allowScroll && maxScrolls > 0 ? "s" : ""}.${lastError instanceof Error ? ` ${lastError.message}` : ""}`);
 }
 
 async function performAct(params: ActParams, signal?: AbortSignal): Promise<AgentToolResult<ComputerUseDetails | TerminalDesktopActionDetails | BrowserObservationDetails>> {
@@ -2255,6 +2411,7 @@ async function performLaunchApp(params: LaunchAppParams, signal?: AbortSignal): 
 		await sleep(150, signal);
 	}
 	if (!chosen) throw new Error(`Launched '${bundleId}', but no accessible window appeared within 8 seconds. Call find_roots and observe_ui.`);
+	if (currentPlatformBackend.name === "android") await sleep(200, signal);
 	const state = operationState();
 	state.currentImageMode = "auto";
 	const selection: ObserveTargetParams = { root: chosen.windowRef };
@@ -2263,7 +2420,7 @@ async function performLaunchApp(params: LaunchAppParams, signal?: AbortSignal): 
 	const scheduled = await resourceScheduler.read(resourceKey, async (epoch) => {
 		state.resourceKey = resourceKey;
 		state.epoch = epoch;
-		return await captureCurrentTarget(signal, "auto", AUTO_IMAGE_MAX_DIMENSION, requestedTarget, true);
+		return await captureCurrentTarget(signal, "auto", AUTO_IMAGE_MAX_DIMENSION, requestedTarget, currentPlatformBackend.name !== "android");
 	});
 	const captureResult = scheduled.value;
 	if (!matchesObserveSelection(captureResult.target, selection) && !sameRootIdentity(captureResult.target, requestedTarget))
@@ -2402,6 +2559,7 @@ export const executeInspectUi = makeToolExecutor("inspect_ui", performInspectUi)
 export const executeAct = makeToolExecutor<ActParams, ComputerUseDetails | TerminalDesktopActionDetails | BrowserObservationDetails>("act_ui", performAct);
 export const executeNavigateBrowser = makeToolExecutor("navigate_browser", performNavigateBrowser);
 export const executeEvaluateBrowser = makeToolExecutor("evaluate_browser", performEvaluateBrowser);
+export const executeFindAndTap = makeToolExecutor<FindAndTapParams, ComputerUseDetails | TerminalDesktopActionDetails | BrowserObservationDetails>("find_and_tap", performFindAndTap);
 export const executeLaunchApp = makeToolExecutor("launch_app", performLaunchApp);
 export const executeLaunchBrowser = makeToolExecutor("launch_browser", performLaunchBrowser);
 

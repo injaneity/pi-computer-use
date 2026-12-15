@@ -30,8 +30,23 @@ final class AndroidActions {
             if (!lookId.equals(action.getString("lookId"))) throw new IllegalArgumentException("invalid_request: batch must share one lookId");
             validate(action, observation);
         }
-        UiSnapshot current = service.snapshot(observation.snapshot.rootRef);
-        requireUnchanged(observation.snapshot, current);
+        // Ref-addressed actions re-resolve their live node before dispatch, so
+        // unrelated UI changes do not force a stale-state round trip. Coordinate
+        // and focus-only actions still require an unchanged whole tree.
+        boolean refOnly = true;
+        for (int i = 0; i < actions.length(); i++) {
+            JSONObject action = actions.getJSONObject(i);
+            JSONObject target = action.optJSONObject("target");
+            if (action.getString("action").equals("drag") || target == null || target.optString("ref", "").isEmpty()) {
+                refOnly = false;
+                break;
+            }
+        }
+        UiSnapshot current = null;
+        if (!refOnly) {
+            current = service.snapshot(observation.snapshot.rootRef);
+            requireUnchanged(observation.snapshot, current);
+        }
         guard.check();
         service.invalidateWrites();
         JSONArray steps = new JSONArray();
@@ -41,8 +56,15 @@ final class AndroidActions {
             JSONObject result;
             try {
                 guard.check();
-                UiSnapshot before = service.snapshot(observation.snapshot.rootRef);
-                requireUnchanged(current, before);
+                UiSnapshot before;
+                if (refOnly) {
+                    before = observation.snapshot;
+                } else if (i == 0) {
+                    before = current;
+                } else {
+                    before = service.snapshot(observation.snapshot.rootRef);
+                    requireUnchanged(current, before);
+                }
                 result = execute(actions.getJSONObject(i), observation, before, guard);
             } catch (Exception error) {
                 // An exception can occur after dispatch. Do not invent a delivery class or claim no delivery.
@@ -53,7 +75,7 @@ final class AndroidActions {
                 result.put("error", new JSONObject().put("code", code).put("message", message));
             }
             outcome = result.getString("outcome");
-            if (outcome.equals("worked")) {
+            if (outcome.equals("worked") && !refOnly && i + 1 < actions.length()) {
                 try { current = service.snapshot(observation.snapshot.rootRef); }
                 catch (Exception afterError) {
                     // The action claimed success, but the successor root is gone. Keep the delivery evidence and stop.
@@ -113,7 +135,6 @@ final class AndroidActions {
             throw new IllegalArgumentException("stale_element: ref does not belong to this observation");
         if (name.equals("typeText") && target.has("ref") && !observation.snapshot.nodes.get(target.getString("ref")).editable)
             throw new IllegalArgumentException("unsupported_operation: typeText target is not editable");
-        if (physical && !observation.image) throw new IllegalStateException("image_required: coordinate input requires an image-bearing observation");
         if (name.equals("drag")) {
             JSONArray path = params.getJSONArray("path");
             if (path.length() < 2 || path.length() > 100) throw new IllegalArgumentException("invalid_request: drag path needs 2 to 100 points");
@@ -121,6 +142,38 @@ final class AndroidActions {
         } else if (!target.has("ref") && !semanticFocus) {
             point(target.has("focus") ? target.getJSONObject("focus") : target, observation);
         }
+    }
+
+    /** Wait until UI events have been quiet, bounded by maxMs. */
+    private void awaitChange(BridgeServer.Guard guard, long maxMs, long quietMs) throws Exception {
+        long sequence = service.eventSequence.get();
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(maxMs);
+        while (System.nanoTime() < deadline) {
+            guard.check();
+            long now = System.nanoTime();
+            long observed = service.eventSequence.get();
+            if (observed != sequence) {
+                sequence = observed;
+                long quietUntil = Math.min(deadline, now + TimeUnit.MILLISECONDS.toNanos(quietMs));
+                while (System.nanoTime() < quietUntil) {
+                    guard.check();
+                    Thread.sleep(5);
+                    long next = service.eventSequence.get();
+                    if (next != sequence) {
+                        sequence = next;
+                        quietUntil = Math.min(deadline, System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(quietMs));
+                    }
+                }
+                guard.check();
+                return;
+            }
+            Thread.sleep(10);
+        }
+        guard.check();
+    }
+
+    private static void sleepBound(long ms) {
+        try { Thread.sleep(ms); } catch (InterruptedException error) { Thread.currentThread().interrupt(); }
     }
 
     private JSONObject execute(JSONObject action, ComputerUseService.Observation observation, UiSnapshot before, BridgeServer.Guard guard) throws Exception {
@@ -158,26 +211,38 @@ final class AndroidActions {
                 break;
             default: throw new IllegalArgumentException("unsupported_operation: " + name);
         }
-        if (!UiSnapshot.has(node, nativeAction)) throw new IllegalArgumentException("unsupported_operation: target does not advertise this action");
+        if (!UiSnapshot.has(node, nativeAction)) {
+            if ((name.equals("press") || name.equals("click"))) {
+                if (!node.isEnabled() || !node.isVisibleToUser())
+                    throw new IllegalStateException("target_unavailable: target is not visible and enabled");
+                Rect bounds = new Rect(); node.getBoundsInScreen(bounds);
+                if (bounds.width() <= 0 || bounds.height() <= 0)
+                    throw new IllegalStateException("target_unavailable: target has no tappable bounds");
+                float[][] livePoint = new float[][] {{bounds.exactCenterX(), bounds.exactCenterY()}};
+                return performGesture(livePoint, true, observation, before, guard);
+            }
+            throw new IllegalArgumentException("unsupported_operation: target does not advertise this action");
+        }
         guard.check();
         boolean delivered = node.performAction(nativeAction, arguments);
         if (!delivered) return result("unknown", false, "Accessibility action returned false; side effects are not ruled out.");
-        Thread.sleep(150); guard.check();
         if (name.equals("setText")) {
-            AccessibilityNodeInfo after = observation.snapshot.resolve(service.window(before.rootRef), target.getString("ref"));
-            return result(params.getString("text").equals(UiSnapshot.valueText(after)) ? "worked" : "unknown", true, "Compared the target's text after delivery.");
+            String wanted = params.getString("text");
+            long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(150);
+            while (true) {
+                guard.check();
+                AccessibilityNodeInfo after = observation.snapshot.resolve(service.window(before.rootRef), target.getString("ref"));
+                if (wanted.equals(UiSnapshot.valueText(after)))
+                    return result("worked", true, "Compared the target's text after delivery.");
+                if (System.nanoTime() >= deadline) break;
+                sleepBound(10);
+            }
+            return result("unknown", true, "Text did not match the requested value within 150ms.");
         }
-        String detail;
-        try {
-            UiSnapshot after = service.snapshot(before.rootRef);
-            // State change is evidence, not proof of an arbitrary button's application-level meaning.
-            detail = before.fingerprint.equals(after.fingerprint)
-                ? "Action accepted; no verified result. Use an explicit postcondition."
-                : "UI changed after delivery; use an explicit postcondition to confirm the requested result.";
-        } catch (RuntimeException observeError) {
-            detail = "Action delivered; the source window changed or closed before verification (" + observeError.getMessage() + ").";
-        }
-        return result("unknown", true, detail);
+        awaitChange(guard, name.equals("scroll") ? 800 : 150, name.equals("scroll") ? 150 : 40);
+        // The successor observation happens once in the bridge look; a second
+        // full-tree snapshot here only restated the same unknown outcome.
+        return result("unknown", true, "Action accepted; no verified result. Use an explicit postcondition.");
     }
 
     private static AccessibilityNodeInfo focusedNode(AccessibilityWindowInfo window, boolean requireEditable) throws Exception {
@@ -216,10 +281,17 @@ final class AndroidActions {
         guard.check();
         boolean delivered = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments);
         if (!delivered) return result("unknown", false, "Accessibility action returned false; side effects are not ruled out.");
-        Thread.sleep(150); guard.check();
-        AccessibilityNodeInfo after = ref != null
-            ? observation.snapshot.resolve(service.window(before.rootRef), ref) : focusedNode(service.window(before.rootRef), true);
-        boolean matched = after != null && next.equals(UiSnapshot.valueText(after));
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(150);
+        AccessibilityNodeInfo after = null;
+        boolean matched = false;
+        while (true) {
+            guard.check();
+            after = ref != null
+                ? observation.snapshot.resolve(service.window(before.rootRef), ref) : focusedNode(service.window(before.rootRef), true);
+            matched = after != null && next.equals(UiSnapshot.valueText(after));
+            if (matched || System.nanoTime() >= deadline) break;
+            sleepBound(10);
+        }
         if (matched && UiSnapshot.has(after, AccessibilityNodeInfo.ACTION_SET_SELECTION)) {
             Bundle selection = new Bundle();
             selection.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, cursor);
@@ -247,7 +319,7 @@ final class AndroidActions {
                 : "HOME".equals(key) ? AccessibilityService.GLOBAL_ACTION_HOME : AccessibilityService.GLOBAL_ACTION_RECENTS;
             boolean performed = service.performGlobalAction(global);
             if (!performed) return result("unknown", false, "Global action returned false; delivery is not guaranteed.");
-            Thread.sleep(150); guard.check();
+            awaitChange(guard, 150, 40);
             return result("unknown", true, "Global key delivered; observe and check the postcondition.");
         }
         if (Keys.isTextEdit(key)) {
@@ -269,11 +341,8 @@ final class AndroidActions {
         guard.check();
         boolean delivered = node.performAction(nativeAction);
         if (!delivered) return result("unknown", false, "Accessibility action returned false; side effects are not ruled out.");
-        Thread.sleep(150); guard.check();
-        UiSnapshot after = service.snapshot(before.rootRef);
-        return result("unknown", true, before.fingerprint.equals(after.fingerprint)
-            ? "Enter accepted; no verified result. Use an explicit postcondition."
-            : "UI changed after Enter; use an explicit postcondition to confirm the requested result.");
+        awaitChange(guard, 150, 40);
+        return result("unknown", true, "Enter accepted; no verified result. Use an explicit postcondition.");
     }
 
     private AccessibilityNodeInfo textTarget(String ref, ComputerUseService.Observation observation,
@@ -408,14 +477,22 @@ final class AndroidActions {
     private JSONObject gesture(JSONObject action, ComputerUseService.Observation observation, UiSnapshot before, BridgeServer.Guard guard) throws Exception {
         AccessibilityWindowInfo window = service.window(before.rootRef);
         if (!window.isActive()) throw new IllegalStateException("foreground_required: target window is not active");
-        Path path = new Path();
         JSONArray points = action.getString("action").equals("drag") ? action.getJSONObject("params").getJSONArray("path")
             : new JSONArray().put(action.getJSONObject("target").has("focus") ? action.getJSONObject("target").getJSONObject("focus") : action.getJSONObject("target"));
         float[][] screenPoints = new float[points.length()][];
-        for (int i = 0; i < points.length(); i++) {
-            float[] xy = point(points.getJSONObject(i), observation);
-            screenPoints[i] = xy;
-            if (i == 0) path.moveTo(xy[0], xy[1]); else path.lineTo(xy[0], xy[1]);
+        for (int i = 0; i < points.length(); i++) screenPoints[i] = point(points.getJSONObject(i), observation);
+        boolean tap = !action.getString("action").equals("drag") && points.length() == 1;
+        return performGesture(screenPoints, tap, observation, before, guard);
+    }
+
+    private JSONObject performGesture(float[][] screenPoints, boolean tap, ComputerUseService.Observation observation,
+                                      UiSnapshot before, BridgeServer.Guard guard) throws Exception {
+        AccessibilityWindowInfo window = service.window(before.rootRef);
+        if (!window.isActive()) throw new IllegalStateException("foreground_required: target window is not active");
+        Path path = new Path();
+        for (int i = 0; i < screenPoints.length; i++) {
+            if (i == 0) path.moveTo(screenPoints[i][0], screenPoints[i][1]);
+            else path.lineTo(screenPoints[i][0], screenPoints[i][1]);
         }
         // Check every segment, including overlay crossings between two unobscured endpoints.
         // Status bars, the keyboard and floating windows still block any intersecting touch path.
@@ -425,7 +502,6 @@ final class AndroidActions {
             if (TouchGeometry.intersects(screenPoints, bounds.left, bounds.top, bounds.right, bounds.bottom))
                 throw new IllegalStateException("target_occluded: another window overlaps the touch path");
         }
-        boolean tap = !action.getString("action").equals("drag") && points.length() == 1;
         GestureDescription gesture = new GestureDescription.Builder().setDisplayId(before.displayId)
             .addStroke(new GestureDescription.StrokeDescription(path, 0, TouchGeometry.strokeDurationMs(screenPoints))).build();
         CompletableFuture<Boolean> completion = new CompletableFuture<>();

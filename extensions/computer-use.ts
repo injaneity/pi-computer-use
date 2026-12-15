@@ -9,6 +9,7 @@ import {
 	executeLaunchApp,
 	executeLaunchBrowser,
 	executeFind,
+	executeFindAndTap,
 	executeNavigateBrowser,
 	executeObserve,
 	executeReadText,
@@ -140,6 +141,23 @@ const waitForTool = defineTool({
 	execute: executeWaitFor,
 });
 
+const findAndTapTool = defineTool({
+	name: "find_and_tap",
+	label: "Find and Tap",
+	description: "On Android, observe the current screen (or launch an app), scroll down until text is found, and tap the matching control. Returns the successor state.",
+	promptSnippet: "Use for one-step navigation: launch app (optional), scroll to text, and tap it in one call.",
+	parameters: Type.Object({
+		text: Type.String({ description: "Visible text, label, or resource id to find", maxLength: 256 }),
+		role: Type.Optional(Type.String({ description: "Optional exact normalized role filter", maxLength: 128 })),
+		bundleId: Type.Optional(Type.String({ description: "Optional Android package to launch first" })),
+		scroll: Type.Optional(Type.Boolean({ description: "Scroll down while searching, default true" })),
+		maxScrolls: Type.Optional(Type.Number({ description: "Maximum scroll steps, default 4", minimum: 0, maximum: 6 })),
+		expectText: Type.Optional(Type.String({ description: "Optional text expected after the tap", maxLength: 512 })),
+		expectTimeoutMs: Type.Optional(Type.Number({ description: "Postcondition timeout, default 3000", minimum: 100, maximum: 10000 })),
+	}),
+	execute: executeFindAndTap,
+});
+
 const launchAppTool = defineTool({
 	name: "launch_app",
 	label: "Launch App",
@@ -177,7 +195,7 @@ const evaluateBrowserTool = defineTool({
 	execute: executeEvaluateBrowser,
 });
 
-const COMPUTER_USE_TOOLS = [findTool, observeTool, searchUiTool, expandUiTool, inspectUiTool, actTool, readTextTool, waitForTool, launchAppTool, launchBrowserTool, navigateBrowserTool, evaluateBrowserTool];
+const COMPUTER_USE_TOOLS = [findTool, observeTool, searchUiTool, expandUiTool, inspectUiTool, actTool, readTextTool, waitForTool, findAndTapTool, launchAppTool, launchBrowserTool, navigateBrowserTool, evaluateBrowserTool];
 const COMPUTER_USE_TOOL_NAMES = new Set(COMPUTER_USE_TOOLS.map((tool) => tool.name));
 
 function formatConfigStatus(): string {

@@ -104,8 +104,9 @@ public final class ComputerUseService extends AccessibilityService {
 
     String rootRef(AccessibilityWindowInfo window, AccessibilityNodeInfo root) {
         if (windowGenerations.size() > 512) windowGenerations.clear();
-        String owner = root == null ? "" : UiSnapshot.identity(root);
-        String key = window.getId() + "|" + (root == null ? "" : UiSnapshot.string(root.getPackageName())) + "|" + owner;
+        // Keep the ref stable across in-window content changes; a removed
+        // window clears its key, so a recycled window id gets a new number.
+        String key = window.getId() + "|" + (root == null ? "" : UiSnapshot.string(root.getPackageName()));
         long number = windowGenerations.computeIfAbsent(key, ignored -> nextWindow.incrementAndGet());
         return "android:" + generation + ":" + number + ":" + window.getId();
     }
@@ -169,16 +170,22 @@ public final class ComputerUseService extends AccessibilityService {
             if (!base.snapshot.nodes.containsKey(scopeRef)) throw new IllegalArgumentException("stale_element: scope ref does not belong to the base look");
             scopePath = base.snapshot.nodes.get(scopeRef).path;
         }
+        boolean wantImage = args.optBoolean("includeImage", true);
         UiSnapshot before = snapshot(root);
         JSONObject image = null;
         String imageError = null;
-        if (args.optBoolean("includeImage", true)) {
+        if (wantImage) {
             try { image = capture(before.windowId, Math.max(256, Math.min(2048, args.optInt("maxDimension", 1280))), guard); }
             catch (ScreenshotFailure error) { imageError = error.getMessage(); }
         }
-        UiSnapshot after = snapshot(root);
-        if (!after.fingerprint.equals(before.fingerprint) || after.rotation != before.rotation || !after.bounds.equals(before.bounds))
-            throw new IllegalStateException("observation_changed: window changed during capture; observe again");
+        // Without a screenshot there is no capture consistency window to check;
+        // a second full-tree traversal would only repeat the same read.
+        UiSnapshot after = before;
+        if (wantImage) {
+            after = snapshot(root);
+            if (!after.fingerprint.equals(before.fingerprint) || after.rotation != before.rotation || !after.bounds.equals(before.bounds))
+                throw new IllegalStateException("observation_changed: window changed during capture; observe again");
+        }
         guard.check();
         int width = image == null ? after.bounds.width() : image.getInt("width");
         int height = image == null ? after.bounds.height() : image.getInt("height");
