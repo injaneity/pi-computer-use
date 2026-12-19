@@ -29,6 +29,10 @@ export interface LaunchBrowserParams {
 	url?: string;
 }
 
+export interface LaunchAppParams {
+	bundleId: string;
+}
+
 export interface EvaluateBrowserParams {
 	stateId: string;
 	expression: string;
@@ -96,6 +100,7 @@ export const AGENT_TOOL_NAMES = new Set([
 	"find_roots",
 	"read_text",
 	"wait_for",
+	"launch_app",
 	"observe_ui",
 	"search_ui",
 	"expand_ui",

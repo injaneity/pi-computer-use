@@ -12,6 +12,8 @@ use zbus::{Connection, Proxy};
 
 use crate::{ErrorCode, ProtocolError};
 
+const A11Y_BUS_DESTINATION: &str = "org.a11y.Bus";
+const A11Y_BUS_ROOT: &str = "/org/a11y/bus";
 const DBUS_DESTINATION: &str = "org.freedesktop.DBus";
 const DBUS_ROOT: &str = "/org/freedesktop/DBus";
 const DBUS_INTERFACE: &str = "org.freedesktop.DBus";
@@ -95,12 +97,33 @@ pub struct AtspiClient {
     connection: Connection,
 }
 
+async fn enable_accessibility(session: &Connection) -> Result<(), ProtocolError> {
+    let status = Proxy::new(
+        session,
+        A11Y_BUS_DESTINATION,
+        A11Y_BUS_ROOT,
+        "org.a11y.Status",
+    )
+    .await
+    .map_err(unavailable)?;
+    status
+        .set_property("IsEnabled", &true)
+        .await
+        .map_err(unavailable)
+}
+
 impl AtspiClient {
     pub async fn connect() -> Result<Self, ProtocolError> {
         let session = Connection::session().await.map_err(unavailable)?;
-        let bus = Proxy::new(&session, "org.a11y.Bus", "/org/a11y/bus", "org.a11y.Bus")
-            .await
-            .map_err(unavailable)?;
+        enable_accessibility(&session).await?;
+        let bus = Proxy::new(
+            &session,
+            A11Y_BUS_DESTINATION,
+            A11Y_BUS_ROOT,
+            "org.a11y.Bus",
+        )
+        .await
+        .map_err(unavailable)?;
         let address: String = bus.call("GetAddress", &()).await.map_err(unavailable)?;
         let connection = zbus::connection::Builder::address(address.as_str())
             .map_err(unavailable)?
@@ -587,6 +610,46 @@ mod tests {
         fn id(&self) -> i32 {
             8
         }
+    }
+
+    struct MockStatus(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+    #[zbus::interface(name = "org.a11y.Status")]
+    impl MockStatus {
+        #[zbus(property)]
+        fn is_enabled(&self) -> bool {
+            self.0.load(std::sync::atomic::Ordering::SeqCst)
+        }
+
+        #[zbus(property)]
+        fn set_is_enabled(&mut self, value: bool) {
+            self.0.store(value, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    #[tokio::test]
+    async fn connect_enables_accessibility_for_new_applications() {
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            let enabled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let (server_socket, client_socket) = tokio::net::UnixStream::pair().unwrap();
+            let guid = zbus::Guid::generate();
+            let server = zbus::connection::Builder::unix_stream(server_socket)
+                .server(guid)
+                .unwrap()
+                .p2p()
+                .serve_at(A11Y_BUS_ROOT, MockStatus(enabled.clone()))
+                .unwrap()
+                .build();
+            let client = zbus::connection::Builder::unix_stream(client_socket)
+                .p2p()
+                .build();
+            let (server, session) = tokio::try_join!(server, client).unwrap();
+            enable_accessibility(&session).await.unwrap();
+            assert!(enabled.load(std::sync::atomic::Ordering::SeqCst));
+            drop(server);
+        })
+        .await
+        .expect("mock accessibility status should respond promptly");
     }
 
     #[tokio::test]

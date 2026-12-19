@@ -21,6 +21,8 @@ export interface ActionState {
 export interface ActionEnvironment {
 	headless: boolean;
 	image?: { width: number; height: number };
+	/** Keep semantic click/press refs when the platform resolves the live node center itself. */
+	refFallbackTap?: boolean;
 	node(ref: string): OutlineNode;
 	center(node: OutlineNode): { x: number; y: number };
 	validatePoint(x: number, y: number, label?: string): void;
@@ -57,13 +59,14 @@ function nativeTarget(action: UiAction, operation: PreparedAction["action"], env
 	if (action.ref?.trim()) {
 		const node = env.node(action.ref.trim());
 		const semanticClick = operation === "click" || operation === "press";
-		if (semanticClick && node.isTextInput) {
+		if (semanticClick && node.isTextInput && !env.refFallbackTap) {
 			const point = env.center(node);
 			env.validatePoint(point.x, point.y);
 			return point;
 		}
 		const onlyIncidentalActions = node.actions.every((candidate) => INCIDENTAL_ACTIONS.has(candidate));
-		if (node.wireRef && !node.pictureOnly && (!semanticClick || node.canPress || node.canFocus || node.canSetValue || !onlyIncidentalActions)) {
+		if (node.wireRef && !node.pictureOnly && (env.refFallbackTap
+			|| !semanticClick || node.canPress || node.canFocus || node.canSetValue || !onlyIncidentalActions)) {
 			return { ref: node.wireRef };
 		}
 		const point = env.center(node);
@@ -90,9 +93,9 @@ function containsEditable(node: OutlineNode): boolean {
 	return node.children.some(containsEditable);
 }
 
-export function prepareAction(action: UiAction, state: ActionState, env: ActionEnvironment): PreparedAction {
+export function prepareAction(action: UiAction, _state: ActionState, env: ActionEnvironment): PreparedAction {
 	const operation = action.action;
-	const usesCurrentFocus = !env.headless && state.currentFocus && !action.ref && (operation === "typeText" || operation === "keypress");
+	const usesCurrentFocus = !env.headless && !action.ref && (operation === "typeText" || operation === "keypress");
 	const target = usesCurrentFocus ? focusedTarget(env) : nativeTarget(action, operation, env);
 	const establishesFocus = !env.headless && Boolean(action.ref) && (operation === "click" || operation === "press") && containsEditable(env.node(action.ref!));
 	const needsForeground = !env.headless && (operation === "click" || operation === "press") && "x" in target;

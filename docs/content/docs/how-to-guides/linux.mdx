@@ -13,6 +13,8 @@ Run Pi as the same user and inside the same graphical session as the target appl
 ~/.pi/agent/helpers/pi-computer-use/linux-bridge
 ```
 
+The helper sets `org.a11y.Status.IsEnabled` to true when it connects. Applications launched afterward can register with AT-SPI. Restart applications that were launched while accessibility was disabled. The helper does not restart existing applications.
+
 The upstream [AT-SPI development guide](https://gnome.pages.gitlab.gnome.org/at-spi2-core/devel-docs/index.html) describes the accessibility stack. Containers, system services, `sudo`, and unrelated SSH sessions do not automatically inherit the graphical user's bus.
 
 ## Capability matrix

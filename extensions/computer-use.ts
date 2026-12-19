@@ -6,8 +6,10 @@ import {
 	executeEvaluateBrowser,
 	executeExpandUi,
 	executeInspectUi,
+	executeLaunchApp,
 	executeLaunchBrowser,
 	executeFind,
+	executeFindAndTap,
 	executeNavigateBrowser,
 	executeObserve,
 	executeReadText,
@@ -139,6 +141,32 @@ const waitForTool = defineTool({
 	execute: executeWaitFor,
 });
 
+const findAndTapTool = defineTool({
+	name: "find_and_tap",
+	label: "Find and Tap",
+	description: "On Android, observe the current screen (or launch an app), scroll down until text is found, and tap the matching control. Returns the successor state.",
+	promptSnippet: "Use for one-step navigation: launch app (optional), scroll to text, and tap it in one call.",
+	parameters: Type.Object({
+		text: Type.String({ description: "Visible text, label, or resource id to find", maxLength: 256 }),
+		role: Type.Optional(Type.String({ description: "Optional exact normalized role filter", maxLength: 128 })),
+		bundleId: Type.Optional(Type.String({ description: "Optional Android package to launch first" })),
+		scroll: Type.Optional(Type.Boolean({ description: "Scroll down while searching, default true" })),
+		maxScrolls: Type.Optional(Type.Number({ description: "Maximum scroll steps, default 4", minimum: 0, maximum: 6 })),
+		expectText: Type.Optional(Type.String({ description: "Optional text expected after the tap", maxLength: 512 })),
+		expectTimeoutMs: Type.Optional(Type.Number({ description: "Postcondition timeout, default 3000", minimum: 100, maximum: 10000 })),
+	}),
+	execute: executeFindAndTap,
+});
+
+const launchAppTool = defineTool({
+	name: "launch_app",
+	label: "Launch App",
+	description: "Launch an installed Android app by package name and return an observed root state.",
+	promptSnippet: "Use to open an Android app by bundleId before observing it.",
+	parameters: Type.Object({ bundleId: Type.String({ description: "Exact installed Android package name" }) }),
+	execute: executeLaunchApp,
+});
+
 const launchBrowserTool = defineTool({
 	name: "launch_browser",
 	label: "Launch Browser Context",
@@ -167,7 +195,7 @@ const evaluateBrowserTool = defineTool({
 	execute: executeEvaluateBrowser,
 });
 
-const COMPUTER_USE_TOOLS = [findTool, observeTool, searchUiTool, expandUiTool, inspectUiTool, actTool, readTextTool, waitForTool, launchBrowserTool, navigateBrowserTool, evaluateBrowserTool];
+const COMPUTER_USE_TOOLS = [findTool, observeTool, searchUiTool, expandUiTool, inspectUiTool, actTool, readTextTool, waitForTool, findAndTapTool, launchAppTool, launchBrowserTool, navigateBrowserTool, evaluateBrowserTool];
 const COMPUTER_USE_TOOL_NAMES = new Set(COMPUTER_USE_TOOLS.map((tool) => tool.name));
 
 function formatConfigStatus(): string {
@@ -181,7 +209,12 @@ function formatConfigStatus(): string {
 		`activity_glow: ${loaded.config.activity_glow ? "enabled" : "disabled"}`,
 		"",
 		"Sources:",
-		...loaded.sources.map((source) => `- ${source.path}: ${source.error ? `error: ${source.error}` : source.exists ? "loaded" : "not found"}`),
+		...loaded.sources.map((source) => {
+			let status = "not found";
+			if (source.error) status = `error: ${source.error}`;
+			else if (source.exists) status = "loaded";
+			return `- ${source.path}: ${status}`;
+		}),
 		`- env overrides: ${Object.keys(loaded.env).join(", ") || "none"}`,
 	].join("\n");
 }
@@ -210,18 +243,18 @@ export default function computerUseExtension(pi: ExtensionAPI): void {
 		const config = getComputerUseConfig();
 		if (process.platform !== "darwin" || config.headless || !config.activity_glow || !COMPUTER_USE_TOOL_NAMES.has(event.toolName)) return;
 		activityGlowActive = true;
-		try { await setComputerUseActivity(true); } catch {}
+		try { await setComputerUseActivity(true); } catch (error) { void error; }
 	});
 
 	pi.on("agent_end", async () => {
 		if (!activityGlowActive) return;
 		activityGlowActive = false;
-		try { await setComputerUseActivity(false); } catch {}
+		try { await setComputerUseActivity(false); } catch (error) { void error; }
 	});
 
 	pi.on("session_shutdown", async () => {
 		activityGlowActive = false;
-		try { await setComputerUseActivity(false); } catch {}
+		try { await setComputerUseActivity(false); } catch (error) { void error; }
 		await shutdownComputerUseSession();
 	});
 }

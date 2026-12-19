@@ -13,16 +13,17 @@ import { normalizeFindParams } from "./find-params.ts";
 import { noteAfterAct, noteFromLook, noteRegionKeyForRef, renderNote, type WindowNote } from "./note.ts";
 import { controlLine, foldToBudget, graftScopedOutline, nodeByRef, outlineNodeLabel, outlineNodePath, rankedTextMatch, renderInteractiveControls, restoreOutline, searchOutline, searchOutlineRanked, serializeOutline, serializeOutlineNodeShallow, serializeOutlineSearchMatch, type LookResponse, type Outline, type OutlineChange, type OutlineDiff, type OutlineNode, type OutlineSearchMatch, type SerializedOutline, type SerializedOutlineNode, type SerializedOutlineSearchMatch } from "./outline.ts";
 import { applyOutputEnvelope, boundToolError, clearStoredOutputs, readStoredOutput, UI_TEXT_PAGE_CHARS } from "./output.ts";
-import { AGENT_TOOL_NAMES, type ActParams, type EvaluateBrowserParams, type ExpandUiParams, type ImageMode, type InspectUiParams, type LaunchBrowserParams, type FindParams, type NavigateBrowserParams, type ObserveDetail, type ObserveParams, type ObserveTargetParams, type ReadTextParams, type RootSelector, type SearchUiParams, type UiAction, type WaitForParams } from "./contract.ts";
+import { AGENT_TOOL_NAMES, type ActParams, type EvaluateBrowserParams, type ExpandUiParams, type ImageMode, type InspectUiParams, type LaunchAppParams, type LaunchBrowserParams, type FindParams, type NavigateBrowserParams, type ObserveDetail, type ObserveParams, type ObserveTargetParams, type ReadTextParams, type RootSelector, type SearchUiParams, type UiAction, type WaitForParams } from "./contract.ts";
 import { toFiniteNumber } from "./platform/coerce.ts";
 import { currentPlatformBackend } from "./platform/index.ts";
+import { appIdentity, resourceKeyForTarget, rootIdentity } from "./platform/identity.ts";
 import type { FramePoints, HelperActPerformed, HelperActResult, NativeInputDelivery, PlatformActRequest, PlatformApp as HelperApp, PlatformDiagnostics, PlatformFrontmostResult as FrontmostResult, PlatformRoot as HelperWindow } from "./platform/types.ts";
 import type { PermissionStatus } from "./permissions.ts";
 import { ResourceScheduler } from "./runtime.ts";
 import { scoreWindow, shouldPreferForegroundModalWindow } from "./root-selection.ts";
 import { SavedStates, type CurrentCapture, type CurrentTarget, type OperationState } from "./state.ts";
 import { changesBetween, renderChanges, stabilizeRefs } from "./view.ts";
-export type { ActParams, EvaluateBrowserParams, ExpandUiParams, ImageMode, InspectUiParams, LaunchBrowserParams, FindParams, MouseButtonName, NavigateBrowserParams, ObserveParams, ObserveTargetParams, ReadTextParams, RootSelector, SearchUiParams, StateTargetParams, UiAction, WaitForParams } from "./contract.ts";
+export type { ActParams, EvaluateBrowserParams, ExpandUiParams, ImageMode, InspectUiParams, LaunchAppParams, LaunchBrowserParams, FindParams, MouseButtonName, NavigateBrowserParams, ObserveParams, ObserveTargetParams, ReadTextParams, RootSelector, SearchUiParams, StateTargetParams, UiAction, WaitForParams } from "./contract.ts";
 
 interface ActivationFlags {
 	activated: boolean;
@@ -74,7 +75,7 @@ interface ComputerUseDetails {
 	target: {
 		app: string;
 		bundleId?: string;
-		pid: number;
+		pid?: number;
 		windowTitle: string;
 		windowId: number;
 		windowRef?: string;
@@ -131,7 +132,7 @@ interface TerminalDesktopActionDetails {
 	target: {
 		app: string;
 		bundleId?: string;
-		pid: number;
+		pid?: number;
 		windowTitle: string;
 		windowId: number;
 		windowRef?: string;
@@ -151,7 +152,7 @@ interface ListWindowsDetails {
 	windows: Array<{
 		app: string;
 		bundleId?: string;
-		pid: number;
+		pid?: number;
 		kind: string;
 		windowTitle: string;
 		windowId?: number;
@@ -260,7 +261,7 @@ interface WindowRefRecord {
 	ref: string;
 	appName: string;
 	bundleId?: string;
-	pid: number;
+	pid?: number;
 	windowTitle: string;
 	windowId?: number;
 	nativeWindowRef?: string;
@@ -319,8 +320,8 @@ function operationState(): OperationState {
 	return savedStates.current();
 }
 
-function desktopResourceKey(target: Pick<CurrentTarget, "pid">): string {
-	return `desktop-pid:${target.pid}`;
+function desktopResourceKey(target: Pick<CurrentTarget, "pid" | "bundleId">): string {
+	return resourceKeyForTarget(currentPlatformBackend.name, target);
 }
 
 function persistOperation(state: OperationState): void {
@@ -373,7 +374,10 @@ function currentRuntimeMode(): ExecutionVariant {
 function currentDeliveryPolicy(): DeliveryPolicy {
 	if (isHeadlessMode()) return "background";
 	const value = (process.env.PI_COMPUTER_USE_DELIVERY_POLICY ?? process.env.PI_COMPUTER_USE_EVENT_DELIVERY ?? "default").toLowerCase();
-	return value === "background" || value === "pid" ? "background" : value === "foreground" || value === "hid" ? "foreground" : value === "ax_only" || value === "ax-only" ? "ax_only" : "default";
+	if (value === "background" || value === "pid") return "background";
+	if (value === "foreground" || value === "hid") return "foreground";
+	if (value === "ax_only" || value === "ax-only") return "ax_only";
+	return "default";
 }
 
 function nativeInputDelivery(policy = currentDeliveryPolicy()): NativeInputDelivery {
@@ -398,6 +402,8 @@ function settleMsForExecution(execution: ExecutionTrace): number {
 	// Any deltaSource means the helper already awaited UI quiescence; the
 	// bridge must not double-pay with its own settle sleep.
 	if (execution.performed?.deltaSource) return 0;
+	// The Android companion waits and verifies after each native action itself.
+	if (currentPlatformBackend.name === "android") return 0;
 	if (execution.variant === "stealth") {
 		switch (execution.strategy) {
 			case "browser_open_location":
@@ -529,6 +535,7 @@ function imageFallbackReason(
 	imageMode: ImageMode = "auto",
 ): { reason: NonNullable<ComputerUseDetails["imageReason"]>; message: string } | undefined {
 	if (imageMode === "never") return undefined;
+	if (!result.look.image?.jpegBase64) return undefined;
 	if (imageMode === "always") return { reason: "fallback_recovery", message: "An image was requested explicitly for visual verification." };
 	const outline = result.outline;
 	const labeled = outline.nodes.filter((node) => outlineNodeLabel(node)).length;
@@ -582,8 +589,8 @@ async function listApps(signal?: AbortSignal): Promise<HelperApp[]> {
 	return await currentPlatformBackend.listApps(signal);
 }
 
-async function listWindows(pid: number, signal?: AbortSignal): Promise<HelperWindow[]> {
-	return await currentPlatformBackend.listRoots({ pid }, signal);
+async function listWindows(pid: number | undefined, signal?: AbortSignal, bundleId?: string): Promise<HelperWindow[]> {
+	return await currentPlatformBackend.listRoots({ pid, bundleId }, signal);
 }
 
 function appMatchesWindowQuery(app: HelperApp, query: FindParams): boolean {
@@ -624,9 +631,11 @@ function formatWindowLine(window: ListWindowsDetails["windows"][number]): string
 		.filter(Boolean)
 		.join(", ");
 	const frame = `${Math.round(window.framePoints.x)},${Math.round(window.framePoints.y)} ${Math.round(window.framePoints.w)}x${Math.round(window.framePoints.h)}`;
-	const id = window.windowId ? `windowId ${window.windowId}` : window.nativeWindowRef ? `nativeRootRef ${window.nativeWindowRef}` : "unstable root id";
+	let id = "unstable root id";
+	if (window.windowId) id = `windowId ${window.windowId}`;
+	else if (window.nativeWindowRef) id = `nativeRootRef ${window.nativeWindowRef}`;
 	const pairing = window.pairing ? `, pairing ${window.pairing.confidence}/${Math.round(window.pairing.score)}` : "";
-	return `- ${window.windowRef} ${window.kind} ${window.app} pid ${window.pid} — ${window.windowTitle || "(untitled)"} (z ${window.zOrder}, ${id}, frame ${frame}${pairing}${flags ? `, ${flags}` : ""})`;
+	return `- ${window.windowRef} ${window.kind} ${window.app}${window.pid === undefined ? "" : ` pid ${window.pid}`} — ${window.windowTitle || "(untitled)"} (z ${window.zOrder}, ${id}, frame ${frame}${pairing}${flags ? `, ${flags}` : ""})`;
 }
 
 async function getFrontmost(signal?: AbortSignal): Promise<FrontmostResult> {
@@ -641,15 +650,8 @@ function assertBrowserUseAllowed(target: { appName: string; bundleId?: string })
 	}
 }
 
-function windowRecordIdentity(record: Pick<WindowRefRecord, "pid" | "windowId" | "nativeWindowRef" | "windowTitle" | "framePoints">): string {
-	if (record.windowId && record.windowId > 0) {
-		return `pid:${record.pid}|id:${record.windowId}`;
-	}
-	if (record.nativeWindowRef) {
-		return `pid:${record.pid}|ref:${record.nativeWindowRef}`;
-	}
-	const { x, y, w, h } = record.framePoints;
-	return `pid:${record.pid}|title:${normalizeText(record.windowTitle)}|frame:${Math.round(x)},${Math.round(y)},${Math.round(w)},${Math.round(h)}`;
+function windowRecordIdentity(record: Pick<WindowRefRecord, "pid" | "bundleId" | "windowId" | "nativeWindowRef" | "windowTitle" | "framePoints">): string {
+	return rootIdentity(currentPlatformBackend.name, record);
 }
 
 function storeWindowRef(record: Omit<WindowRefRecord, "ref">): WindowRefRecord {
@@ -687,6 +689,7 @@ function storeWindowRefForTarget(target: ResolvedTarget): string {
 		pid: target.pid,
 		windowTitle: target.windowTitle,
 		windowId: target.windowId > 0 ? target.windowId : undefined,
+		nativeWindowRef: target.nativeWindowRef,
 		framePoints: target.framePoints,
 		scaleFactor: target.scaleFactor,
 		isMinimized: target.isMinimized,
@@ -769,7 +772,7 @@ function toResolvedTarget(app: HelperApp, window: HelperWindow): ResolvedTarget 
 	return { ...baseTarget, windowRef: storeWindowRefForAppWindow(app, window).ref };
 }
 
-export function nativeWindowRequest(target: Pick<CurrentTarget, "pid" | "windowId" | "nativeWindowRef">): { pid: number; windowId?: number; rootRef?: string; windowRef?: string } {
+export function nativeWindowRequest(target: Pick<CurrentTarget, "pid" | "windowId" | "nativeWindowRef">): { pid?: number; windowId?: number; rootRef?: string; windowRef?: string } {
 	return {
 		pid: target.pid,
 		...(target.windowId > 0 ? { windowId: target.windowId } : {}),
@@ -805,21 +808,45 @@ async function resolveTargetByWindowSelector(selector: RootSelector, signal?: Ab
 
 	const current = operationState().currentTarget;
 	if (current?.windowRef === normalized) {
-		return await resolveCurrentTarget(signal);
+		try {
+			return await resolveCurrentTarget(signal);
+		} catch (error) {
+			// Android navigation replaces the window id; fall through to the
+			// same-app rebind path below instead of failing with a stale root.
+			if (currentPlatformBackend.name !== "android") throw error;
+		}
 	}
 
 	const fromRef = runtimeState.windowRefs.get(normalized);
 	if (fromRef) {
 		const app: HelperApp = { appName: fromRef.appName, bundleId: fromRef.bundleId, pid: fromRef.pid };
-		const windows = await listWindows(fromRef.pid, signal);
-		const match =
+		const windows = await listWindows(fromRef.pid, signal, fromRef.bundleId);
+		let match = currentPlatformBackend.name === "android"
+			? windows.find((window) => window.rootRef === fromRef.nativeWindowRef)
+			:
 			(fromRef.windowId ? windows.find((window) => window.windowId === fromRef.windowId) : undefined) ??
 			(fromRef.nativeWindowRef ? windows.find((window) => window.windowRef === fromRef.nativeWindowRef) : undefined) ??
 			windows.find((window) => normalizeText(window.title || "(untitled)") === normalizeText(fromRef.windowTitle));
+		if (!match && currentPlatformBackend.name === "android" && fromRef.bundleId) {
+			// Android navigation can replace the window while the app keeps focus.
+			// Follow the app's focused window and keep the @r alias stable.
+			match = windows.find((window) => window.isFocused) ?? windows.find((window) => window.isMain) ?? (windows.length === 1 ? windows[0] : undefined);
+		}
 		if (!match) {
 			throw new Error(`Root ref '${normalized}' is stale. Call find_roots again and choose a current window.`);
 		}
 		const resolved = toResolvedTarget(app, match);
+		if (resolved.windowRef !== normalized && currentPlatformBackend.name === "android") {
+			const rebound: WindowRefRecord = {
+				...fromRef, ref: normalized, appName: resolved.appName, bundleId: resolved.bundleId, pid: resolved.pid,
+				windowTitle: resolved.windowTitle, windowId: resolved.windowId, nativeWindowRef: resolved.nativeWindowRef,
+				framePoints: resolved.framePoints, scaleFactor: resolved.scaleFactor, isMinimized: resolved.isMinimized,
+				isOnscreen: resolved.isOnscreen, isMain: resolved.isMain, isFocused: resolved.isFocused,
+			};
+			runtimeState.windowRefs.set(normalized, rebound);
+			runtimeState.windowRefByIdentity.set(windowRecordIdentity(rebound), normalized);
+			resolved.windowRef = normalized;
+		}
 		setCurrentTarget(resolved);
 		return resolved;
 	}
@@ -828,7 +855,7 @@ async function resolveTargetByWindowSelector(selector: RootSelector, signal?: Ab
 	if (Number.isInteger(numericWindowId) && numericWindowId > 0) {
 		const apps = await listApps(signal);
 		for (const app of apps) {
-			const windows = await listWindows(app.pid, signal);
+			const windows = await listWindows(app.pid, signal, app.bundleId);
 			const match = windows.find((window) => window.windowId === numericWindowId);
 			if (match) {
 				assertBrowserUseAllowed(app);
@@ -852,7 +879,7 @@ async function resolveTargetByWindowSelector(selector: RootSelector, signal?: Ab
 	const match = fuzzy.sort((a, b) => Number(b.isFocused) - Number(a.isFocused) || a.zOrder - b.zOrder)[0];
 	if (!match) throw new Error(`Root query '${normalized}' did not match any current root. Call find_roots to inspect roots.`);
 	const app: HelperApp = { appName: match.app, bundleId: match.bundleId, pid: match.pid };
-	const roots = await listWindows(match.pid, signal);
+	const roots = await listWindows(match.pid, signal, match.bundleId);
 	const helperRoot = roots.find((root) => root.rootRef === match.nativeWindowRef || root.windowRef === match.nativeWindowRef || root.windowId === match.windowId) ?? roots[0];
 	const resolved = toResolvedTarget(app, helperRoot);
 	setCurrentTarget(resolved);
@@ -861,7 +888,7 @@ async function resolveTargetByWindowSelector(selector: RootSelector, signal?: Ab
 
 async function resolveCurrentTarget(signal?: AbortSignal, options: { preferModal?: boolean } = {}): Promise<ResolvedTarget> {
 	const current = currentTargetOrThrow();
-	const windows = await listWindows(current.pid, signal);
+	const windows = await listWindows(current.pid, signal, current.bundleId);
 	if (!windows.length) {
 		throw new Error(CURRENT_TARGET_GONE_ERROR);
 	}
@@ -869,6 +896,7 @@ async function resolveCurrentTarget(signal?: AbortSignal, options: { preferModal
 	const hadStableWindowId = current.windowId > 0;
 	const titleQuery = normalizeText(current.windowTitle);
 	let match = current.nativeWindowRef ? windows.find((window) => window.windowRef === current.nativeWindowRef || window.rootRef === current.nativeWindowRef) : undefined;
+	if (currentPlatformBackend.name === "android" && !match) throw new Error(CURRENT_TARGET_GONE_ERROR);
 	match ??= hadStableWindowId ? windows.find((window) => window.windowId !== undefined && window.windowId === current.windowId) : undefined;
 	if (!match) {
 		const exactTitleMatches = titleQuery && titleQuery !== "(untitled)" ? windows.filter((window) => normalizeText(window.title) === titleQuery) : [];
@@ -911,13 +939,13 @@ async function resolveCurrentTarget(signal?: AbortSignal, options: { preferModal
 async function resolveFrontmostTarget(signal?: AbortSignal): Promise<ResolvedTarget> {
 	const frontmost = await getFrontmost(signal);
 	const apps = await listApps(signal);
-	const app = apps.find((candidate) => candidate.pid === frontmost.pid) ?? {
+	const app = apps.find((candidate) => appIdentity(candidate) === appIdentity(frontmost)) ?? {
 		appName: frontmost.appName,
 		bundleId: frontmost.bundleId,
 		pid: frontmost.pid,
 	};
 
-	const windows = await listWindows(frontmost.pid, signal);
+	const windows = await listWindows(frontmost.pid, signal, frontmost.bundleId);
 	if (!windows.length) {
 		throw new Error("No frontmost controllable root was found. Open an app window and call observe_ui again.");
 	}
@@ -1133,14 +1161,18 @@ function currentLookOrThrow(): LookResponse {
 }
 
 function ensurePointIsInLookImage(x: number, y: number, look: LookResponse, errorPrefix = "Coordinates"): void {
-	if (!look.image?.jpegBase64) {
+	const hasImage = Boolean(look.image?.jpegBase64);
+	if (!hasImage && currentPlatformBackend.name !== "android") {
 		throw new Error(`${errorPrefix} require an image-bearing root. This look is outline-only; use an @e ref with a semantic action or observe an image-bearing root.`);
 	}
 	if (!Number.isFinite(x) || !Number.isFinite(y)) {
 		throw new Error(`${errorPrefix} must be finite numbers.`);
 	}
-	if (x < 0 || y < 0 || x >= look.image.width || y >= look.image.height) {
-		throw new Error(`${errorPrefix} (${Math.round(x)},${Math.round(y)}) are outside the latest look image bounds (${look.image.width}x${look.image.height}). Call observe_ui again and retry.`);
+	// Android outline-only observations use window points; image-bearing ones use image pixels.
+	const width = look.image?.width ?? look.window.framePoints.w;
+	const height = look.image?.height ?? look.window.framePoints.h;
+	if (x < 0 || y < 0 || x >= width || y >= height) {
+		throw new Error(`${errorPrefix} (${Math.round(x)},${Math.round(y)}) are outside the latest look bounds (${width}x${height}). Call observe_ui again and retry.`);
 	}
 }
 
@@ -1154,8 +1186,8 @@ function modelRefForRootDelta(delta: NonNullable<HelperActResult["rootDelta"]>[n
 	const current = operationState().currentTarget;
 	const record: WindowRefRecord = {
 		ref,
-		appName: current?.pid === delta.pid ? current.appName : "Unknown App",
-		bundleId: current?.pid === delta.pid ? current.bundleId : undefined,
+		appName: current && current.pid === delta.pid ? current.appName : "Unknown App",
+		bundleId: delta.bundleId ?? (current && current.pid === delta.pid ? current.bundleId : undefined),
 		pid: delta.pid,
 		windowTitle: delta.title ?? "(untitled)",
 		nativeWindowRef: delta.ref,
@@ -1199,7 +1231,9 @@ async function helperAct(
 	};
 	const textTimeout = "text" in action.params ? action.params.text.length * 25 + 4_000 : COMMAND_TIMEOUT_MS;
 	const timeoutMs = Math.max(COMMAND_TIMEOUT_MS, textTimeout);
-	if ((action.usesCurrentFocus || action.needsForeground) && !headless) {
+	// Android exposes no focus-preserving background input; do not spend a
+	// round trip on a policy the companion rejects.
+	if ((action.usesCurrentFocus || action.needsForeground || currentPlatformBackend.name === "android") && !headless) {
 		const foreground = checked(await currentPlatformBackend.act(helperActRequest(target, action, "foreground"), { signal, timeoutMs }));
 		const trace = executionTraceFromAct(foreground, "foreground");
 		trace.backgroundFirst = false;
@@ -1298,14 +1332,14 @@ function sortWindowDetails(windows: ListWindowsDetails["windows"]): ListWindowsD
 
 // Side effect: stores stable @r refs for discovered windows in runtimeState.
 async function collectWindowDetails(apps: HelperApp[], config: ReturnType<typeof getComputerUseConfig>, signal?: AbortSignal): Promise<ListWindowsDetails["windows"]> {
-	const perApp = await Promise.all(apps.map(async (app) => ({ app, windows: await listWindows(app.pid, signal) })));
+	const perApp = await Promise.all(apps.map(async (app) => ({ app, windows: await listWindows(app.pid, signal, app.bundleId) })));
 	return sortWindowDetails(perApp.flatMap(({ app, windows }) => windows.map((window) => windowDetails(app, window, config))));
 }
 
 function collectBroadWindowDetails(roots: HelperWindow[], config: ReturnType<typeof getComputerUseConfig>): ListWindowsDetails["windows"] {
 	const windows: ListWindowsDetails["windows"] = [];
 	for (const window of roots) {
-		if (!window.pid) continue;
+		if (!window.pid && !(currentPlatformBackend.name === "android" && window.bundleId && window.rootRef)) continue;
 		windows.push(windowDetails({ appName: window.appName ?? "Unknown App", bundleId: window.bundleId, pid: window.pid }, window, config));
 	}
 	return sortWindowDetails(windows);
@@ -1324,25 +1358,28 @@ async function performListWindows(params: FindParams, signal?: AbortSignal): Pro
 	const config = getComputerUseConfig();
 	const desktopForest = await windowDetailsForFind(query, config, signal);
 	const includeBrowserPages = !query.pid && !query.bundleId && (!query.app || normalizeText(query.app) === "browser") && config.browser_use;
-	const browserForest: ListWindowsDetails["windows"] = !includeBrowserPages ? [] : (await listCdpPageContexts().catch(() => []))
-		.map((page) => ({
-			app: "Browser",
-			pid: 0,
-			kind: "browser_page",
-			windowTitle: page.title || page.url,
-			windowRef: storeBrowserRootRef(page.contextId),
-			framePoints: { x: 0, y: 0, w: 1, h: 1 },
-			scaleFactor: 1,
-			isMinimized: false,
-			isOnscreen: true,
-			isMain: false,
-			isFocused: false,
-			isModal: false,
-			zOrder: Number.MAX_SAFE_INTEGER,
-			browserUseAllowed: true,
-			score: 0,
-			url: page.url,
-		}));
+	let browserForest: ListWindowsDetails["windows"] = [];
+	if (includeBrowserPages) {
+		browserForest = (await listCdpPageContexts().catch(() => []))
+			.map((page) => ({
+				app: "Browser",
+				pid: 0,
+				kind: "browser_page",
+				windowTitle: page.title || page.url,
+				windowRef: storeBrowserRootRef(page.contextId),
+				framePoints: { x: 0, y: 0, w: 1, h: 1 },
+				scaleFactor: 1,
+				isMinimized: false,
+				isOnscreen: true,
+				isMain: false,
+				isFocused: false,
+				isModal: false,
+				zOrder: Number.MAX_SAFE_INTEGER,
+				browserUseAllowed: true,
+				score: 0,
+				url: page.url,
+			}));
+	}
 	const allRoots = [...desktopForest, ...browserForest];
 	const forest = allRoots.filter((root) => !query.kind || root.kind === query.kind);
 	const ranked = forest.map((root, order) => ({ root, order, match: query.text ? rankedTextMatch([root.app, root.windowTitle], query.text) : { reason: "filter" as const, score: 1 } }))
@@ -1352,11 +1389,12 @@ async function performListWindows(params: FindParams, signal?: AbortSignal): Pro
 	const windows = ranked.slice(0, 12).map((entry) => entry.root);
 	const details: ListWindowsDetails = { tool: "find_roots", query, windows, totalMatches, returned: windows.length, hasMore: totalMatches > windows.length, config };
 	const lines = windows.map(formatWindowLine);
-	const text = lines.length
-		? `Found ${totalMatches} matching root${totalMatches === 1 ? "" : "s"}; returned ${windows.length}${totalMatches > windows.length ? ". Refine the filters for additional roots" : ""}. Use @r refs with observe_ui({ root: "@rN" }).\n${lines.join("\n")}`
-		: query.text || query.app || query.bundleId || query.pid || query.kind
-			? "No roots matched the supplied filters."
-			: "No roots are currently visible to pi-computer-use.";
+	let text = "No roots are currently visible to pi-computer-use.";
+	if (lines.length) {
+		text = `Found ${totalMatches} matching root${totalMatches === 1 ? "" : "s"}; returned ${windows.length}${totalMatches > windows.length ? ". Refine the filters for additional roots" : ""}. Use @r refs with observe_ui({ root: "@rN" }).\n${lines.join("\n")}`;
+	} else if (query.text || query.app || query.bundleId || query.pid || query.kind) {
+		text = "No roots matched the supplied filters.";
+	}
 	return { content: [{ type: "text", text }], details };
 }
 
@@ -1401,7 +1439,8 @@ function browserObservationResult(browser: CdpPageSnapshot, resourceKey: string,
 	const transition = base ? changesBetween(restoreOutline(base.outline), currentOutline) : undefined;
 	const useDiff = Boolean(transition && !transition.useFullView);
 	const folded = foldToBudget(currentOutline);
-	const view = useDiff ? undefined : detail === "outline" ? { detail, text: folded.text } : renderStateView(currentOutline, browser.snapshotId, detail);
+	let view: ReturnType<typeof renderStateView> | { detail: ObserveDetail; text: string } | undefined;
+	if (!useDiff) view = detail === "outline" ? { detail, text: folded.text } : renderStateView(currentOutline, browser.snapshotId, detail);
 	const root = { ref: storeBrowserRootRef(browser.contextId), kind: "browser_page" as const, title: browser.title, url: browser.url };
 	const details: BrowserObservationDetails = { tool, kind: "browser_page", stateId: browser.snapshotId, baseStateId: base?.stateId, view: useDiff ? "diff" : "full", changes: useDiff ? transition?.changes : undefined, root, outline: browser.outline, renderedOutline: folded.text, detail: view?.detail };
 	const viewText = view
@@ -1438,9 +1477,9 @@ async function performReadText(params: ReadTextParams, signal?: AbortSignal): Pr
 		const page = readStoredOutput(ref, params.offset);
 		if (!page) throw new Error(`Output ref '${ref}' is unavailable or was evicted. Rerun the focused query.`);
 		const details: ReadTextDetails = { tool: "read_text", ref, ...page };
-		const suffix = page.hasMore
-			? `\n\ncontinue: read_text({ ref: "${ref}", offset: ${page.offset + page.limit} })`
-			: page.complete ? "" : "\n\ncontinuation storage limit reached; rerun a more focused query for the remainder";
+		let suffix = "";
+		if (page.hasMore) suffix = `\n\ncontinue: read_text({ ref: "${ref}", offset: ${page.offset + page.limit} })`;
+		else if (!page.complete) suffix = "\n\ncontinuation storage limit reached; rerun a more focused query for the remainder";
 		return { content: [{ type: "text", text: `${page.text || "(empty output page)"}${suffix}` }], details };
 	}
 	const contextId = operationState().contextId;
@@ -1463,12 +1502,16 @@ async function performReadText(params: ReadTextParams, signal?: AbortSignal): Pr
 	const node = outlineNodeByRef(ref);
 	const state = operationState();
 	if (!state.resourceKey || state.epoch === undefined) throw new Error("The observation has no live resource identity. Observe again.");
-	const raw = (await resourceScheduler.readAt(state.resourceKey, state.epoch, async () => await currentPlatformBackend.readText({
+	const read = async () => await currentPlatformBackend.readText({
 		lookId: state.currentOutline!.lookId,
 		elementRef: wireRefForNode(node),
 		offset: Math.max(0, Math.trunc(toFiniteNumber(params.offset, 0))),
 		limit: UI_TEXT_PAGE_CHARS,
-	}, { signal, timeoutMs: COMMAND_TIMEOUT_MS }))).value;
+	}, { signal, timeoutMs: COMMAND_TIMEOUT_MS });
+	// Detached snapshot text does not touch live UI. Other backends retain the epoch check.
+	const raw = currentPlatformBackend.capabilities?.snapshotText
+		? await read()
+		: (await resourceScheduler.readAt(state.resourceKey, state.epoch, read)).value;
 	const text = raw.text;
 	const details: ReadTextDetails = {
 		tool: "read_text",
@@ -1561,7 +1604,8 @@ async function performWaitFor(params: WaitForParams, signal?: AbortSignal): Prom
 			const useDiff = !transition.useFullView;
 			const renderedOutline = foldToBudget(successorOutline).text;
 			const details: WaitForDetails = { tool: "wait_for", stateId: lastSnapshot.snapshotId, baseStateId: baseSnapshot.snapshotId, view: useDiff ? "diff" : "full", changes: useDiff ? transition.changes : undefined, found, gone: found && gone || undefined, timedOut, nodeCount: lastSnapshot.targets.length, text, role, value, scopeRef, outline: lastSnapshot.outline, renderedOutline };
-			const message = found ? (gone ? "Condition disappeared." : "Condition appeared.") : `Timed out after ${timeoutMs}ms waiting for condition.`;
+			let message = `Timed out after ${timeoutMs}ms waiting for condition.`;
+			if (found) message = gone ? "Condition disappeared." : "Condition appeared.";
 			return { content: [{ type: "text", text: `${message}\n${waitForViewText(successorOutline, lastSnapshot.snapshotId, transition)}` }], details };
 		};
 		do {
@@ -1593,7 +1637,8 @@ async function performWaitFor(params: WaitForParams, signal?: AbortSignal): Prom
 		timeoutMs,
 	}, { signal, timeoutMs: timeoutMs + 2_000 });
 	if (!state.resourceKey || state.epoch === undefined) throw new Error("The observation has no live resource identity. Observe again.");
-	const refreshed = (await resourceScheduler.readAt(state.resourceKey, state.epoch, async () => await captureCurrentTarget(signal, "auto"))).value;
+	const refreshed = (await resourceScheduler.readAt(state.resourceKey, state.epoch,
+		async () => await captureCurrentTarget(signal, "auto", AUTO_IMAGE_MAX_DIMENSION, undefined, currentPlatformBackend.name !== "android"))).value;
 	const transition = changesBetween(baseView.outline, refreshed.outline);
 	const useDiff = !transition.useFullView;
 	const matches = searchOutline(refreshed.outline, text, role, undefined, 1);
@@ -1616,11 +1661,13 @@ async function performWaitFor(params: WaitForParams, signal?: AbortSignal): Prom
 		outline: serializeOutline(refreshed.outline),
 		renderedOutline: foldToBudget(refreshed.outline).text,
 	};
-	const message = details.found ? (details.gone ? "Condition disappeared." : "Condition appeared.") : `Timed out after ${timeoutMs}ms waiting for condition.`;
+	let message = `Timed out after ${raw.timeoutMs ?? timeoutMs}ms waiting for condition.`;
+	if (details.found) message = details.gone ? "Condition disappeared." : "Condition appeared.";
 	return { content: [{ type: "text", text: `${message}\n${waitForViewText(refreshed.outline, refreshed.capture.stateId, transition)}` }], details };
 }
 
 function sameRootIdentity(a: CurrentTarget, b: CurrentTarget): boolean {
+	if (currentPlatformBackend.name === "android") return Boolean(a.nativeWindowRef && a.nativeWindowRef === b.nativeWindowRef);
 	if (a.pid !== b.pid) return false;
 	if (a.windowId > 0 && b.windowId > 0) return a.windowId === b.windowId;
 	if (a.nativeWindowRef && b.nativeWindowRef) return a.nativeWindowRef === b.nativeWindowRef;
@@ -1642,8 +1689,11 @@ async function performObserve(params: ObserveParams, signal?: AbortSignal): Prom
 	}
 	const state = operationState();
 	const mode = params.mode ?? "fused";
-	const image = mode === "semantic" ? "never" : mode === "visual" ? "always" : "auto";
-	const defaultReadText = mode === "semantic" ? "never" : mode === "visual" ? "always" : "auto";
+	let requestedImageMode: "never" | "always" | "auto" = "auto";
+	if (mode === "semantic") requestedImageMode = "never";
+	else if (mode === "visual") requestedImageMode = "always";
+	const image = requestedImageMode;
+	const defaultReadText = requestedImageMode;
 	const readText = params.readText ?? defaultReadText;
 	state.currentImageMode = normalizeImageMode(image);
 	const selection: ObserveTargetParams = { root: normalizeWindowSelector(params.root) };
@@ -1699,7 +1749,7 @@ async function performSearchUi(params: SearchUiParams, signal?: AbortSignal): Pr
 	let matches = ranked.matches;
 	let escalatedOCR = false;
 	const look = state.currentLook;
-	if (shouldEscalateSearchOCR(matches, text) && look && look.readText?.requested !== "never" && !look.readText?.executed && state.lastSearchOcrEscalatedLookId !== look.lookId) {
+	if (currentPlatformBackend.name !== "android" && currentPlatformBackend.capabilities?.ocr !== false && shouldEscalateSearchOCR(matches, text) && look && look.readText?.requested !== "never" && !look.readText?.executed && state.lastSearchOcrEscalatedLookId !== look.lookId) {
 		state.lastSearchOcrEscalatedLookId = look.lookId;
 		const currentTarget = await ensureTargetWindowId(await resolveCurrentTarget(signal), signal);
 		// captureCurrentTarget adopts the new look/outline/capture into
@@ -1736,7 +1786,7 @@ async function performExpandUi(params: ExpandUiParams, signal?: AbortSignal): Pr
 	const depth = Math.max(1, Math.min(8, Math.trunc(toFiniteNumber(params.depth, 3))));
 	const regionKey = noteRegionKeyForRef(outline, ref);
 	const regionChanged = Boolean(regionKey && state.currentNote?.regions.some((region) => region.key === regionKey && region.status === "changed"));
-	if (target.truncated || regionChanged) {
+	if ((target.truncated || regionChanged) && currentPlatformBackend.capabilities?.scopedRefresh !== false) {
 		const currentTarget = await ensureTargetWindowId(await resolveCurrentTarget(signal), signal);
 		const targetWireRef = wireRefForNode(target);
 		if (!state.resourceKey || state.epoch === undefined) throw new Error("The observation has no live resource identity. Observe again.");
@@ -1792,9 +1842,13 @@ async function performInspectUi(params: InspectUiParams): Promise<AgentToolResul
 }
 
 function prepareUiAction(action: UiAction, state: ActionState, look: LookResponse, headless: boolean): PreparedAction {
+	const image = look.image ?? (currentPlatformBackend.name === "android"
+		? { width: look.window.framePoints.w, height: look.window.framePoints.h }
+		: undefined);
 	return prepareAction(action, state, {
 		headless,
-		image: look.image,
+		image,
+		refFallbackTap: currentPlatformBackend.name === "android",
 		node: outlineNodeByRef,
 		center: outlineNodeCenter,
 		validatePoint: (x, y, label) => ensurePointIsInLookImage(x, y, look, label),
@@ -1818,14 +1872,19 @@ async function dispatchUiTransaction(actions: UiAction[], target: ResolvedTarget
 	// Strict-headless batches have one immutable delivery class. When foreground
 	// fallback is permitted, decide independently per action so a completed
 	// background prefix is never replayed as part of a foreground batch.
-	if (headless && currentPlatformBackend.actBatch) {
+	if ((headless || currentPlatformBackend.capabilities?.nativeTransactions) && currentPlatformBackend.actBatch) {
 		const actionState: ActionState = { currentFocus: false };
-		const requests = actions.map((action) => helperActRequest(target, prepareUiAction(action, actionState, look, true) as NativePreparedAction, "ax_only"));
+		const batchPolicy = headless ? "ax_only" : "default";
+        const requests = actions.map((action) => {
+            const prepared = prepareUiAction(action, actionState, look, headless) as NativePreparedAction;
+            if (!headless && (prepared.establishesFocus || (prepared.action === "click" && "x" in prepared.target))) actionState.currentFocus = true;
+            return helperActRequest(target, prepared, batchPolicy);
+        });
 		const textLength = actions.reduce((sum, action) => sum + (action.text?.length ?? 0), 0);
 		const result = await currentPlatformBackend.actBatch(requests, { signal, timeoutMs: Math.max(COMMAND_TIMEOUT_MS, textLength * 25 + 6_000) });
 		if (!result.steps || result.steps.length === 0) throw new Error("Native action transaction returned no checked steps.");
-		const execution = aggregateExecutions(result.steps.map((step) => executionTraceFromAct(step, "ax_only")));
-		const batchTrace = executionTraceFromAct(result, "ax_only");
+		const execution = aggregateExecutions(result.steps.map((step) => executionTraceFromAct(step, batchPolicy)));
+		const batchTrace = executionTraceFromAct(result, batchPolicy);
 		execution.outcome = result.outcome;
 		execution.performed = result.performed;
 		execution.rootDelta = batchTrace.rootDelta;
@@ -1844,7 +1903,9 @@ async function dispatchUiTransaction(actions: UiAction[], target: ResolvedTarget
 
 function aggregateExecutions(steps: ExecutionTrace[]): ExecutionTrace {
 	const outcomes = steps.map((step) => step.outcome);
-	const outcome: ActOutcome = outcomes.includes("didnt") ? "didnt" : outcomes.includes("unknown") ? "unknown" : "worked";
+	let outcome: ActOutcome = "worked";
+	if (outcomes.includes("didnt")) outcome = "didnt";
+	else if (outcomes.includes("unknown")) outcome = "unknown";
 	const fallback = steps.find((step) => step.escalatedToForeground);
 	return executionTrace("act", steps.every((step) => step.variant === "stealth") ? "stealth" : "default", {
 		outcome,
@@ -1859,6 +1920,7 @@ function aggregateExecutions(steps: ExecutionTrace[]): ExecutionTrace {
 }
 
 function exactPlatformRootMatchesTarget(root: HelperWindow, target: ResolvedTarget): boolean {
+	if (currentPlatformBackend.name === "android") return Boolean(target.nativeWindowRef && root.rootRef === target.nativeWindowRef);
 	if (root.pid !== target.pid) return false;
 	const nativeRefMatches = Boolean(target.nativeWindowRef && (root.rootRef === target.nativeWindowRef || root.windowRef === target.nativeWindowRef));
 	const windowIdMatches = target.windowId > 0 && root.windowId === target.windowId;
@@ -1884,7 +1946,7 @@ export async function terminalDesktopActionResult(
 	let exactRootAvailable: boolean | undefined;
 	try {
 		for (let attempt = 0; attempt < 3; attempt += 1) {
-			const roots = await currentPlatformBackend.listRoots({ pid: target.pid });
+			const roots = await currentPlatformBackend.listRoots({ pid: target.pid, bundleId: target.bundleId });
 			exactRootAvailable = roots.some((root) => exactPlatformRootMatchesTarget(root, target));
 			if (exactRootAvailable) break;
 			if (attempt < 2) await sleep(75);
@@ -1930,7 +1992,9 @@ export async function terminalDesktopActionResult(
 	const status = targetClosed ? "target_closed" : "post_action_observation_failed";
 	const rawMessage = error instanceof Error ? error.message : String(error);
 	const rootExpired = !targetClosed && /Root is not (available through Accessibility|owned by a running app)|root_not_found/.test(rawMessage);
-	const code = targetClosed ? "target_closed" : rootExpired ? "root_stale" : "post_action_observation_failed";
+	let code = "post_action_observation_failed";
+	if (targetClosed) code = "target_closed";
+	else if (rootExpired) code = "root_stale";
 	const message = rootExpired ? `Root expired or was never valid for observation (${rawMessage}). Rediscover with find_roots.` : rawMessage;
 	clearDesktopOperationState(operationState());
 	const details: TerminalDesktopActionDetails = {
@@ -1968,7 +2032,7 @@ async function performDesktopTransaction(params: ActParams, actions: UiAction[],
 	const baseView = { stateId: state.currentCapture!.stateId, outline: state.currentOutline! };
 	const condition = params.expect ? validateCondition(params.expect) : undefined;
 	const scopeNode = condition ? conditionScopeNode(look.parsedOutline!, condition) : undefined;
-	const target = await ensureTargetWindowId(await resolveCurrentTarget(signal, { preferModal: false }), signal);
+	let target = await ensureTargetWindowId(await resolveCurrentTarget(signal, { preferModal: false }), signal);
 	const noteBefore = state.currentNote;
 	return await withWindowWriteLock(target, async () => {
 		const headless = getComputerUseConfig().headless;
@@ -1979,47 +2043,116 @@ async function performDesktopTransaction(params: ActParams, actions: UiAction[],
 				const { text: expectedText, role: expectedRole, value: expectedValue, scopeExact, gone, timeoutMs } = condition;
 				const beforePresent = outlineConditionPresent(look.parsedOutline!, condition);
 				const desiredWasPreexisting = beforePresent !== gone;
-				const verification = await currentPlatformBackend.waitFor({
-					...nativeWindowRequest(target),
-					lookId: look.parsedOutline!.lookId,
+				const conditionArgs = {
 					text: expectedText,
 					role: platformRole(look.parsedOutline!, expectedRole),
 					value: expectedValue,
-					scopeRef: scopeNode ? wireRefForNode(scopeNode) : undefined,
 					scopeExact,
 					gone,
 					timeoutMs,
-				}, { signal, timeoutMs: timeoutMs + 2_000 });
+				};
+				let verification;
+				try {
+					verification = await currentPlatformBackend.waitFor({
+						...nativeWindowRequest(target),
+						lookId: look.parsedOutline!.lookId,
+						...conditionArgs,
+						scopeRef: scopeNode ? wireRefForNode(scopeNode) : undefined,
+					}, { signal, timeoutMs: timeoutMs + 2_000 });
+				} catch (waitError) {
+					const message = waitError instanceof Error ? waitError.message : String(waitError);
+					if (currentPlatformBackend.name !== "android" || scopeNode || !target.windowRef
+						|| !/stale|closed|no longer|unavailable/i.test(message)) throw waitError;
+					const windowRef = target.windowRef;
+					// Android navigation briefly removes the old window before the new one
+					// appears; retry on the app's focused window until it settles.
+					let lastError: unknown = waitError;
+					const recoveryDeadline = Date.now() + Math.max(1_000, timeoutMs + 2_000);
+					while (!verification && Date.now() < recoveryDeadline) {
+						await sleep(80, signal);
+						let candidate: ResolvedTarget;
+						try {
+							candidate = await resolveTargetByWindowSelector(windowRef, signal);
+						} catch (resolveError) {
+							lastError = resolveError;
+							continue;
+						}
+						try {
+							verification = await currentPlatformBackend.waitFor({
+								...nativeWindowRequest(candidate),
+								...conditionArgs,
+							}, { signal, timeoutMs: Math.max(200, recoveryDeadline - Date.now()) });
+							target = candidate;
+						} catch (nextError) {
+							lastError = nextError;
+							const nextMessage = nextError instanceof Error ? nextError.message : String(nextError);
+							if (!/stale|closed|no longer|unavailable/i.test(nextMessage)) throw nextError;
+						}
+					}
+					if (!verification) throw lastError instanceof Error ? lastError : new Error("Android successor window did not settle.");
+				}
+				const effectiveTimeoutMs = verification.timeoutMs ?? timeoutMs;
+				let verificationStatus: "verified" | "preexisting" | "failed" = "failed";
+				if (verification.found) verificationStatus = desiredWasPreexisting ? "preexisting" : "verified";
 				execution.verification = {
-					status: verification.found ? (desiredWasPreexisting ? "preexisting" : "verified") : "failed",
+					status: verificationStatus,
 					text: expectedText,
 					role: expectedRole,
 					value: expectedValue,
 					gone: gone || undefined,
-					timeoutMs,
+					timeoutMs: effectiveTimeoutMs,
 				};
 				execution.outcome = outcomeAfterCheck(execution.outcome ?? "unknown", execution.verification.status);
 				if (!verification.found) {
 					execution.error = {
 						code: "postcondition_failed",
-						message: `The action was delivered but its postcondition was not satisfied within ${timeoutMs}ms.`,
+						message: `The action was delivered but its postcondition was not satisfied within ${effectiveTimeoutMs}ms.`,
 					};
 				}
 			} else {
 				await sleep(settleMsForExecution(execution), signal);
 			}
-			const capture = await captureCurrentTarget(signal, "auto", AUTO_IMAGE_MAX_DIMENSION, target);
+			// Android semantic successors stay outline-only; coordinate input can
+			// request a visual observation when it is actually needed.
+			const android = currentPlatformBackend.name === "android";
+			let capture: CaptureResult | undefined;
+			try {
+				capture = await captureCurrentTarget(signal, "auto", AUTO_IMAGE_MAX_DIMENSION, target, !android);
+			} catch (successorError) {
+				const message = successorError instanceof Error ? successorError.message : String(successorError);
+				if (!android || !target.windowRef || !/stale|closed|no longer|unavailable/i.test(message)) throw successorError;
+				// In-app navigation can replace the Android window after a tap; follow
+				// the app's focused window until it appears instead of failing the result.
+				let lastError: unknown = successorError;
+				const recoveryDeadline = Date.now() + 2_500;
+				while (!capture && Date.now() < recoveryDeadline) {
+					await sleep(80, signal);
+					try {
+						const rebound = await resolveTargetByWindowSelector(target.windowRef, signal);
+						capture = await captureCurrentTarget(signal, "auto", AUTO_IMAGE_MAX_DIMENSION, rebound, false);
+					} catch (nextError) {
+						lastError = nextError;
+						const nextMessage = nextError instanceof Error ? nextError.message : String(nextError);
+						if (!/stale|closed|no longer|unavailable/i.test(nextMessage)) throw nextError;
+					}
+				}
+				if (!capture) throw lastError instanceof Error ? lastError : successorError;
+			}
 			execution.outcome = outcomeAfterObservedValues(execution.outcome ?? "unknown", executedActions, (ref) => nodeByRef(capture.outline, ref)?.value);
 			for (const action of executedActions) {
 				state.currentNote = noteAfterAct(state.currentNote ?? noteBefore, action.ref, capture.outline, { window: noteWindowForTarget(capture.target, capture.look), rootDelta: execution.rootDelta });
 			}
-			return await buildToolResult("act_ui", `Executed ${executedActions.length} checked UI action${executedActions.length === 1 ? "" : "s"} in ${target.appName} — ${target.windowTitle}. Returned state ${capture.capture.stateId}.`, capture, execution, signal, state.currentImageMode, baseView);
+			// Evidence for the executed prefix cannot prove an unexecuted suffix succeeded.
+			if (executedActions.length < actions.length && execution.outcome === "worked") execution.outcome = "unknown";
+			return await buildToolResult("act_ui", `Executed ${executedActions.length} of ${actions.length} checked UI action${actions.length === 1 ? "" : "s"} in ${target.appName} — ${target.windowTitle}. Returned state ${capture.capture.stateId}.`, capture, execution, signal, state.currentImageMode, baseView);
 		} catch (error) {
 			if (signal?.aborted) {
 				clearDesktopOperationState(state);
 				throw error;
 			}
-			return await terminalDesktopActionResult(target, baseView.stateId, execution, error, condition);
+			const terminal = await terminalDesktopActionResult(target, baseView.stateId, execution, error, condition);
+			if (executedActions.length < actions.length && execution.outcome === "worked") execution.outcome = "unknown";
+			return terminal;
 		}
 	});
 }
@@ -2095,6 +2228,65 @@ function validateActionTarget(action: UiAction): void {
 	if (action.clickCount !== undefined && (!Number.isInteger(action.clickCount) || action.clickCount < 1 || action.clickCount > 3)) throw new Error("clickCount must be an integer from 1 to 3.");
 }
 
+interface FindAndTapParams {
+	text: string;
+	role?: string;
+	bundleId?: string;
+	scroll?: boolean;
+	maxScrolls?: number;
+	expectText?: string;
+	expectTimeoutMs?: number;
+}
+
+async function performFindAndTap(params: FindAndTapParams, signal?: AbortSignal): Promise<AgentToolResult<ComputerUseDetails | TerminalDesktopActionDetails | BrowserObservationDetails>> {
+	const text = params.text?.trim();
+	if (!text) throw new Error("find_and_tap.text is required.");
+	const maxScrolls = Math.max(0, Math.min(6, Math.round(Number.isFinite(params.maxScrolls) ? params.maxScrolls! : 4)));
+	const allowScroll = params.scroll !== false;
+	const bundleId = params.bundleId?.trim();
+	if (bundleId) {
+		if (currentPlatformBackend.name !== "android") throw new Error("find_and_tap.bundleId is supported only on Android.");
+		await performLaunchApp({ bundleId }, signal);
+	} else {
+		await performObserve({ mode: "semantic", detail: "compact" }, signal);
+	}
+	let lastError: unknown;
+	for (let attempt = 0; attempt <= maxScrolls; attempt++) {
+		const state = operationState();
+		const outline = state.currentOutline;
+		const stateId = state.currentCapture?.stateId;
+		if (!outline || !stateId) throw new Error("find_and_tap has no observed UI state.");
+		const ranked = searchOutlineRanked(outline, text, params.role, undefined, 5).matches;
+		const choice = ranked.find((match) => match.node.wireRef && !match.node.pictureOnly) ?? ranked[0];
+		if (choice) {
+			const expect = params.expectText
+				? { text: params.expectText, timeoutMs: Math.max(100, Math.min(10_000, Math.round(params.expectTimeoutMs ?? 3_000))) }
+				: undefined;
+			return await performAct({
+				stateId,
+				actions: [{ action: "click", ref: choice.node.ref }],
+				expect,
+			}, signal) as AgentToolResult<ComputerUseDetails | TerminalDesktopActionDetails>;
+		}
+		if (!allowScroll || attempt === maxScrolls) break;
+		const scroller = outline.nodes.find((node) => node.canScroll && node.actions.includes("scroll"))
+			?? outline.nodes.find((node) => node.canScroll);
+		if (!scroller) break;
+		try {
+			const scrolled = await performAct({
+				stateId,
+				actions: [{ action: "scroll", ref: scroller.ref, scrollY: 1200 }],
+			}, signal) as AgentToolResult<ComputerUseDetails | TerminalDesktopActionDetails>;
+			const details = scrolled.details as { status?: string };
+			if (details?.status !== "ok") await performObserve({ mode: "semantic", detail: "compact" }, signal);
+		} catch (error) {
+			lastError = error;
+			await performObserve({ mode: "semantic", detail: "compact" }, signal);
+		}
+	}
+	throw new Error(`find_and_tap: text '${text}' was not found after ${allowScroll ? maxScrolls + 1 : 1} screen${allowScroll && maxScrolls > 0 ? "s" : ""}.${lastError instanceof Error ? ` ${lastError.message}` : ""}`);
+}
+
 async function performAct(params: ActParams, signal?: AbortSignal): Promise<AgentToolResult<ComputerUseDetails | TerminalDesktopActionDetails | BrowserObservationDetails>> {
 	const actions = Array.isArray(params.actions) ? params.actions : [];
 	if (actions.length === 0) throw new Error("act_ui.actions must contain at least one action.");
@@ -2109,8 +2301,9 @@ function managedBrowserExecutableCandidates(browser: "helium" | "chrome"): strin
 	const override = trimOrUndefined(process.env[overrideName]);
 	if (override) return [path.resolve(override)];
 
-	const platformCandidates = process.platform === "darwin"
-		? browser === "helium"
+	let platformCandidates: Array<string | undefined>;
+	if (process.platform === "darwin") {
+		platformCandidates = browser === "helium"
 			? [
 				"/Applications/Helium.app/Contents/MacOS/Helium",
 				path.join(os.homedir(), "Applications", "Helium.app", "Contents", "MacOS", "Helium"),
@@ -2118,35 +2311,38 @@ function managedBrowserExecutableCandidates(browser: "helium" | "chrome"): strin
 			: [
 				"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
 				path.join(os.homedir(), "Applications", "Google Chrome.app", "Contents", "MacOS", "Google Chrome"),
+			];
+	} else if (process.platform === "win32") {
+		platformCandidates = browser === "helium"
+			? [
+				process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, "Helium", "Application", "helium.exe"),
+				process.env.PROGRAMFILES && path.join(process.env.PROGRAMFILES, "Helium", "Application", "helium.exe"),
 			]
-		: process.platform === "win32"
-			? browser === "helium"
-				? [
-					process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, "Helium", "Application", "helium.exe"),
-					process.env.PROGRAMFILES && path.join(process.env.PROGRAMFILES, "Helium", "Application", "helium.exe"),
-				]
-				: [
-					process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, "Google", "Chrome", "Application", "chrome.exe"),
-					process.env.PROGRAMFILES && path.join(process.env.PROGRAMFILES, "Google", "Chrome", "Application", "chrome.exe"),
-					process.env["PROGRAMFILES(X86)"] && path.join(process.env["PROGRAMFILES(X86)"], "Google", "Chrome", "Application", "chrome.exe"),
-				]
-			: browser === "helium"
-				? [
-					"/usr/bin/helium",
-					"/usr/bin/helium-browser",
-					"/opt/helium/chrome",
-					path.join(os.homedir(), ".local", "helium", "chrome"),
-				]
-				: [
-					"/usr/bin/google-chrome",
-					"/usr/bin/google-chrome-stable",
-					"/usr/bin/chromium",
-					"/usr/bin/chromium-browser",
-					"/snap/bin/chromium",
-				];
-	const pathNames = browser === "helium"
-		? process.platform === "win32" ? ["helium.exe"] : ["helium", "helium-browser"]
-		: process.platform === "win32" ? ["chrome.exe"] : ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"];
+			: [
+				process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, "Google", "Chrome", "Application", "chrome.exe"),
+				process.env.PROGRAMFILES && path.join(process.env.PROGRAMFILES, "Google", "Chrome", "Application", "chrome.exe"),
+				process.env["PROGRAMFILES(X86)"] && path.join(process.env["PROGRAMFILES(X86)"], "Google", "Chrome", "Application", "chrome.exe"),
+			];
+	} else {
+		platformCandidates = browser === "helium"
+			? [
+				"/usr/bin/helium",
+				"/usr/bin/helium-browser",
+				"/opt/helium/chrome",
+				path.join(os.homedir(), ".local", "helium", "chrome"),
+			]
+			: [
+				"/usr/bin/google-chrome",
+				"/usr/bin/google-chrome-stable",
+				"/usr/bin/chromium",
+				"/usr/bin/chromium-browser",
+				"/snap/bin/chromium",
+				process.env.PREFIX && path.join(process.env.PREFIX, "bin", "chromium"),
+				process.env.PREFIX && path.join(process.env.PREFIX, "bin", "chromium-browser"),
+			];
+	}
+	let pathNames = browser === "helium" ? ["helium", "helium-browser"] : ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"];
+	if (process.platform === "win32") pathNames = [browser === "helium" ? "helium.exe" : "chrome.exe"];
 	const pathCandidates = (process.env.PATH ?? "")
 		.split(path.delimiter)
 		.filter(Boolean)
@@ -2198,6 +2394,42 @@ async function waitForCdpPort(port: number, signal?: AbortSignal): Promise<void>
 	throw new Error(`Managed browser did not expose CDP on port ${port} within ${MANAGED_BROWSER_READY_TIMEOUT_MS}ms.`);
 }
 
+async function performLaunchApp(params: LaunchAppParams, signal?: AbortSignal): Promise<AgentToolResult<ComputerUseDetails>> {
+	const bundleId = trimOrUndefined(params.bundleId);
+	if (!bundleId) throw new Error("launch_app.bundleId is required.");
+	if (!currentPlatformBackend.launchApp) throw new Error("launch_app is not supported on this platform.");
+	const launched = await currentPlatformBackend.launchApp({ bundleId }, { signal, timeoutMs: 15_000 });
+	if (!launched.launched) throw new Error(`launch_app did not launch '${bundleId}'.`);
+	const config = getComputerUseConfig();
+	const deadline = Date.now() + 8_000;
+	let chosen: ListWindowsDetails["windows"][number] | undefined;
+	while (Date.now() < deadline) {
+		throwIfAborted(signal);
+		const roots = await currentPlatformBackend.listRoots({ bundleId }, signal);
+		const matches = collectBroadWindowDetails(roots, config).filter(item => item.bundleId === bundleId);
+		chosen = matches.find(item => item.isFocused) ?? matches.find(item => item.isMain) ?? matches[0];
+		if (chosen) break;
+		await sleep(150, signal);
+	}
+	if (!chosen) throw new Error(`Launched '${bundleId}', but no accessible window appeared within 8 seconds. Call find_roots and observe_ui.`);
+	if (currentPlatformBackend.name === "android") await sleep(200, signal);
+	const state = operationState();
+	state.currentImageMode = "auto";
+	const selection: ObserveTargetParams = { root: chosen.windowRef };
+	const requestedTarget = await resolveTargetByWindowSelector(chosen.windowRef, signal);
+	const resourceKey = desktopResourceKey(requestedTarget);
+	const scheduled = await resourceScheduler.read(resourceKey, async (epoch) => {
+		state.resourceKey = resourceKey;
+		state.epoch = epoch;
+		return await captureCurrentTarget(signal, "auto", AUTO_IMAGE_MAX_DIMENSION, requestedTarget, currentPlatformBackend.name !== "android");
+	});
+	const captureResult = scheduled.value;
+	if (!matchesObserveSelection(captureResult.target, selection) && !sameRootIdentity(captureResult.target, requestedTarget))
+		throw new Error(`Launched '${bundleId}', but the observed target drifted. Call find_roots and observe_ui.`);
+	const summary = `Launched ${bundleId}. Observed ${captureResult.target.windowRef ? `${captureResult.target.windowRef} ` : ""}${captureResult.target.appName} — ${captureResult.target.windowTitle}. Returned the latest outline state.`;
+	return await buildToolResult("launch_app", summary, captureResult, executionTrace("look", "stealth"), signal, "auto", undefined, "compact");
+}
+
 // Side effects: starts a Pi-managed browser process, replaces any previous managed browser,
 // and sets PI_COMPUTER_USE_CDP_PORT for subsequent CDP context discovery.
 async function performLaunchBrowser(params: LaunchBrowserParams, signal?: AbortSignal): Promise<AgentToolResult<BrowserObservationDetails>> {
@@ -2211,6 +2443,7 @@ async function performLaunchBrowser(params: LaunchBrowserParams, signal?: AbortS
 	disconnectCdp();
 	runtimeState.managedBrowser?.kill("SIGTERM");
 	const args = [
+		...(process.platform === "android" ? ["--headless=new", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage"] : []),
 		`--remote-debugging-port=${port}`,
 		`--user-data-dir=${profileDir}`,
 		"--no-first-run",
@@ -2327,6 +2560,8 @@ export const executeInspectUi = makeToolExecutor("inspect_ui", performInspectUi)
 export const executeAct = makeToolExecutor<ActParams, ComputerUseDetails | TerminalDesktopActionDetails | BrowserObservationDetails>("act_ui", performAct);
 export const executeNavigateBrowser = makeToolExecutor("navigate_browser", performNavigateBrowser);
 export const executeEvaluateBrowser = makeToolExecutor("evaluate_browser", performEvaluateBrowser);
+export const executeFindAndTap = makeToolExecutor<FindAndTapParams, ComputerUseDetails | TerminalDesktopActionDetails | BrowserObservationDetails>("find_and_tap", performFindAndTap);
+export const executeLaunchApp = makeToolExecutor("launch_app", performLaunchApp);
 export const executeLaunchBrowser = makeToolExecutor("launch_browser", performLaunchBrowser);
 
 export function reconstructStateFromBranch(ctx: ExtensionContext): void {
@@ -2336,6 +2571,8 @@ export function reconstructStateFromBranch(ctx: ExtensionContext): void {
 	runtimeState.windowRefByIdentity.clear();
 	runtimeState.nextRootRefIndex = 1;
 
+	// Android service generations and private native snapshots do not survive a resumed session.
+	if (currentPlatformBackend.name === "android") return;
 	const restoredResources = new Set<string>();
 	for (const entry of [...ctx.sessionManager.getBranch()].reverse()) {
 		if ((entry as any)?.type !== "message") continue;
@@ -2387,7 +2624,7 @@ export function reconstructStateFromBranch(ctx: ExtensionContext): void {
 		const target: CurrentTarget = {
 			appName: app,
 			bundleId: details.target.bundleId,
-			pid: Math.trunc(details.target.pid),
+			pid: Math.trunc(details.target.pid!),
 			windowTitle: details.target.windowTitle ?? "(untitled)",
 			windowId: Math.trunc(details.target.windowId),
 			windowRef: typeof details.target.windowRef === "string" ? details.target.windowRef : undefined,
@@ -2459,6 +2696,7 @@ The normal loop is:
 | `act_ui` | Perform checked actions and return the resulting saved state, showing its changes or a full view when needed. |
 | `read_text` | Read fixed pages from state-owned `@e` text or immutable `@o` output. |
 | `wait_for` | Wait for a precise, optionally scoped condition. |
+| `launch_app` | Launch an installed app by bundle id and return its observed root state. |
 | `launch_browser` | Start a managed CDP browser and return its observed page state. |
 | `navigate_browser` | Navigate the browser page owned by a state. |
 | `evaluate_browser` | Evaluate JavaScript in the browser page owned by a state. |

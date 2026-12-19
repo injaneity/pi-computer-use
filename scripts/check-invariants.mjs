@@ -39,6 +39,14 @@ function assert(condition, message) {
 	if (!condition) throw new Error(message);
 }
 
+function checkMacos(name, fn) {
+	if (process.platform !== "darwin") {
+		console.log(`SKIP ${name} (requires a macOS host; not validated here)`);
+		return;
+	}
+	check(name, fn);
+}
+
 check("INV-1 static helper observation commands removed", () => {
 	assert(!swift.includes("visionTargets"), "bridge.swift still contains visionTargets");
 	assert(!swift.includes("axSnapshotTree"), "bridge.swift still contains axSnapshotTree");
@@ -180,7 +188,7 @@ check("INV-10 resource-keyed scheduling", () => {
 check("INV-11 unified agent contract", () => {
 	const extension = fs.readFileSync(path.join(root, "extensions/computer-use.ts"), "utf8");
 	const tools = [...extension.matchAll(/\bname:\s*"([^"]+)"/g)].map((match) => match[1]);
-	const expected = ["find_roots", "observe_ui", "search_ui", "expand_ui", "inspect_ui", "act_ui", "read_text", "wait_for", "launch_browser", "navigate_browser", "evaluate_browser"];
+	const expected = ["find_roots", "observe_ui", "search_ui", "expand_ui", "inspect_ui", "act_ui", "read_text", "wait_for", "find_and_tap", "launch_app", "launch_browser", "navigate_browser", "evaluate_browser"];
 	assert(JSON.stringify(tools) === JSON.stringify(expected), `unexpected public tool surface: ${tools.join(", ")}`);
 	assert(!extension.includes('executionMode: "sequential"'), "computer-use tools remain globally sequential");
 	assert(extension.includes("Required state id owning every @e ref"), "state-scoped ref contract is missing");
@@ -298,7 +306,7 @@ check("INV-20 bounded broad root discovery", () => {
 	assert(swift.includes("recentCompletedRequestIds"), "helper diagnostics cannot establish abandoned-request completion");
 });
 
-check("INV-8 swift typecheck", () => {
+checkMacos("INV-8 swift typecheck", () => {
 	const triple = process.arch === "x64" ? "x86_64-apple-macosx14.0" : "arm64-apple-macosx14.0";
 	execFileSync("xcrun", [
 		"swiftc", "-target", triple, "-parse-as-library",
@@ -316,7 +324,7 @@ check("INV-8 swift typecheck", () => {
 	], { cwd: root, stdio: "pipe" });
 });
 
-check("INV-17 macOS agent cursor lifecycle", () => {
+checkMacos("INV-17 macOS agent cursor lifecycle", () => {
 	const triple = process.arch === "x64" ? "x86_64-apple-macosx14.0" : "arm64-apple-macosx14.0";
 	const binary = path.join(os.tmpdir(), `pi-computer-use-cursor-tests-${process.pid}`);
 	try {

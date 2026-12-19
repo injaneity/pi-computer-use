@@ -83,6 +83,15 @@ async function exists(filePath) {
 	}
 }
 
+async function isExecutable(filePath) {
+	try {
+		await fs.access(filePath, fsConstants.X_OK);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 async function hashFile(filePath) {
 	const data = await fs.readFile(filePath);
 	return createHash("sha256").update(data).digest("hex");
@@ -514,11 +523,20 @@ async function setupLinuxHelper() {
 		console.log(changed ? `[pi-computer-use] built and installed Linux helper at ${linuxHelperDestPath}` : `[pi-computer-use] Linux helper already up to date at ${linuxHelperDestPath}`);
 		return;
 	}
+	if (args.has("--runtime") && await isExecutable(linuxHelperDestPath)) {
+		console.log(`[pi-computer-use] using installed Linux helper at ${linuxHelperDestPath}`);
+		return;
+	}
 	throw new Error(`No Linux prebuilt helper found for ${arch} at ${prebuiltPath}. Run node scripts/build-native.mjs --platform linux to build, or set PI_COMPUTER_USE_ALLOW_BUILD=1 to build at install time.`);
 }
 
 async function setup() {
 	const explicitPlatform = getArg("--platform");
+	if (explicitPlatform === "android" || (!explicitPlatform && process.platform === "android")) {
+		console.log("[pi-computer-use] Android companion setup is manual. Install the preview APK and manually enable its accessibility service.");
+		console.log("[pi-computer-use] Run node scripts/pair-android.mjs --clipboard, then paste the secret and confirm pairing in the APK.");
+		return;
+	}
 	if (explicitPlatform === "windows" || (!explicitPlatform && process.platform === "win32")) {
 		await setupWindowsHelper();
 		return;
@@ -533,7 +551,7 @@ async function setup() {
 			console.warn("[pi-computer-use] skipping helper setup: platform is not macOS.");
 			return;
 		}
-		throw new Error("pi-computer-use helper is supported on macOS, Windows, and Linux. Use the matching --platform option.");
+		throw new Error("pi-computer-use helper is supported on macOS, Windows, Linux, and Android. Use the matching --platform option.");
 	}
 
 	const arch = normalizeArch(process.arch);
