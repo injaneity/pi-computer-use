@@ -64,6 +64,18 @@ try {
 	assert.equal(result.code, 1);
 	assert.match(result.output, /No Linux prebuilt helper found for (x64|arm64)/);
 	assert.equal(await fs.stat(helperDest).then(() => true, () => false), false);
+
+	await fs.writeFile(helperDest, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+	const installedBefore = await fs.readFile(helperDest);
+	const runtimeResult = await new Promise((resolve) => {
+		const child = spawn(process.execPath, [fixtureEntry, "--platform", "linux", "--runtime"], { env: { ...process.env, PI_COMPUTER_USE_LINUX_HELPER_PATH: helperDest }, stdio: ["ignore", "pipe", "pipe"] });
+		let output = "";
+		child.stdout.on("data", (chunk) => { output += chunk; }); child.stderr.on("data", (chunk) => { output += chunk; });
+		child.on("close", (code) => resolve({ code, output }));
+	});
+	assert.equal(runtimeResult.code, 0, runtimeResult.output);
+	assert.match(runtimeResult.output, /using installed Linux helper/);
+	assert.deepEqual(await fs.readFile(helperDest), installedBefore);
 } finally {
 	await fs.rm(`${tempDir}-link`, { force: true });
 	await fs.rm(tempDir, { recursive: true, force: true });

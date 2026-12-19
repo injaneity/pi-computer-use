@@ -83,6 +83,15 @@ async function exists(filePath) {
 	}
 }
 
+async function isExecutable(filePath) {
+	try {
+		await fs.access(filePath, fsConstants.X_OK);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 async function hashFile(filePath) {
 	const data = await fs.readFile(filePath);
 	return createHash("sha256").update(data).digest("hex");
@@ -512,6 +521,10 @@ async function setupLinuxHelper() {
 		const cargoOutput = path.join(linuxCrateDir, "target", "release", "linux-bridge");
 		const { changed } = await copyIfChanged(cargoOutput, linuxHelperDestPath);
 		console.log(changed ? `[pi-computer-use] built and installed Linux helper at ${linuxHelperDestPath}` : `[pi-computer-use] Linux helper already up to date at ${linuxHelperDestPath}`);
+		return;
+	}
+	if (args.has("--runtime") && await isExecutable(linuxHelperDestPath)) {
+		console.log(`[pi-computer-use] using installed Linux helper at ${linuxHelperDestPath}`);
 		return;
 	}
 	throw new Error(`No Linux prebuilt helper found for ${arch} at ${prebuiltPath}. Run node scripts/build-native.mjs --platform linux to build, or set PI_COMPUTER_USE_ALLOW_BUILD=1 to build at install time.`);

@@ -169,6 +169,26 @@ Use after asynchronous UI changes instead of polling observe_ui.
 | `timeoutMs` | `number` | no | Maximum wait, default 10000ms minimum: `100`, maximum: `60000`. |
 | `stateId` | `string` | yes | Required state id owning every @e ref used by this operation |
 
+## `find_and_tap`
+
+On Android, observe the current screen (or launch an app), scroll down until text is found, and tap the matching control. Returns the successor state.
+
+### agent guidance
+
+Use for one-step navigation: launch app (optional), scroll to text, and tap it in one call.
+
+### parameters
+
+| parameter | type | required | description and constraints |
+| --- | --- | --- | --- |
+| `text` | `string` | yes | Visible text, label, or resource id to find |
+| `role` | `string` | no | Optional exact normalized role filter |
+| `bundleId` | `string` | no | Optional Android package to launch first |
+| `scroll` | `boolean` | no | Scroll down while searching, default true |
+| `maxScrolls` | `number` | no | Maximum scroll steps, default 4 minimum: `0`, maximum: `6`. |
+| `expectText` | `string` | no | Optional text expected after the tap |
+| `expectTimeoutMs` | `number` | no | Postcondition timeout, default 3000 minimum: `100`, maximum: `10000`. |
+
 ## `launch_app`
 
 Launch an installed Android app by package name and return an observed root state.

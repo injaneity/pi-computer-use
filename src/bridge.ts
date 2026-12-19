@@ -2063,6 +2063,7 @@ async function performDesktopTransaction(params: ActParams, actions: UiAction[],
 					const message = waitError instanceof Error ? waitError.message : String(waitError);
 					if (currentPlatformBackend.name !== "android" || scopeNode || !target.windowRef
 						|| !/stale|closed|no longer|unavailable/i.test(message)) throw waitError;
+					const windowRef = target.windowRef;
 					// Android navigation briefly removes the old window before the new one
 					// appears; retry on the app's focused window until it settles.
 					let lastError: unknown = waitError;
@@ -2071,7 +2072,7 @@ async function performDesktopTransaction(params: ActParams, actions: UiAction[],
 						await sleep(80, signal);
 						let candidate: ResolvedTarget;
 						try {
-							candidate = await resolveTargetByWindowSelector(target.windowRef, signal);
+							candidate = await resolveTargetByWindowSelector(windowRef, signal);
 						} catch (resolveError) {
 							lastError = resolveError;
 							continue;
