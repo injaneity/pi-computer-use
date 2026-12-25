@@ -119,14 +119,20 @@ impl AtspiClient {
         accessible: &'a AccessibleRef,
         interface: &'a str,
     ) -> Result<Proxy<'a>, ProtocolError> {
-        Proxy::new(
-            &self.connection,
-            accessible.destination.as_str(),
-            accessible.path.as_str(),
-            interface,
-        )
-        .await
-        .map_err(atspi_error)
+        // Qt's AT-SPI adaptor does not implement org.freedesktop.DBus.Properties.GetAll.
+        // zbus caches properties via GetAll by default, which makes every property read
+        // (NActions, Name, ...) fail on Qt apps. Read properties with individual Get calls.
+        zbus::proxy::Builder::<Proxy<'a>>::new(&self.connection)
+            .destination(accessible.destination.as_str())
+            .map_err(atspi_error)?
+            .path(accessible.path.as_str())
+            .map_err(atspi_error)?
+            .interface(interface)
+            .map_err(atspi_error)?
+            .cache_properties(zbus::proxy::CacheProperties::No)
+            .build()
+            .await
+            .map_err(atspi_error)
     }
 
     async fn children(
